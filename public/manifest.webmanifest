@@ -1,0 +1,33 @@
+{
+  "id": "./",
+  "name": "Key to Study",
+  "short_name": "Key to Study",
+  "description": "Offline-first Question Bank PDF reader with synchronized section-aware Answer Keys for iPadOS Safari.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "theme_color": "#e5e0d4",
+  "background_color": "#f5f2eb",
+  "icons": [
+    {
+      "src": "./pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

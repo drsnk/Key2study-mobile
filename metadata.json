@@ -1,0 +1,8 @@
+{
+  "name": "Remix Key to Study",
+  "description": "Offline-first Question Bank PDF reader with synchronized section-aware Answer Keys for iPadOS Safari.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

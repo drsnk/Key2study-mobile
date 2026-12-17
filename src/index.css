@@ -1,0 +1,306 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #f5f2eb;
+  --bg-surface: #ece8de;
+  --bg-surface-hover: #e1dbd0;
+  --bg-pdf-stage: #dfd9cc;
+  --bg-pdf-page: #ffffff;
+  --border-subtle: #c2bbb0;
+  --border-strong: #2d2924;
+  --text-primary: #1a1714;
+  --text-secondary: #403b34;
+  --text-muted: #5b554c;
+  --accent: #155188;
+  --accent-hover: #0f3f6c;
+  --accent-fg: #ffffff;
+  --accent-soft: #dce8f4;
+  --danger: #b03025;
+  --danger-fg: #ffffff;
+  --danger-soft: #f6dfdd;
+  --success: #206335;
+  --highlight-flash: rgba(21, 81, 136, 0.16);
+  --highlight-border: #155188;
+  --tab-active-bg: #f5f2eb;
+  --tab-inactive-bg: #e5e0d4;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #181a1f;
+  --bg-surface: #21242b;
+  --bg-surface-hover: #2c313a;
+  --bg-pdf-stage: #121418;
+  --bg-pdf-page: #ffffff;
+  --border-subtle: #3d434f;
+  --border-strong: #adb6c4;
+  --text-primary: #edf0f5;
+  --text-secondary: #c4ccd7;
+  --text-muted: #9ca6b5;
+  --accent: #7cb8f0;
+  --accent-hover: #98c9f7;
+  --accent-fg: #0b1118;
+  --accent-soft: #1b2e42;
+  --danger: #f08080;
+  --danger-fg: #18090a;
+  --danger-soft: #361b1e;
+  --success: #74c98a;
+  --highlight-flash: rgba(124, 184, 240, 0.22);
+  --highlight-border: #7cb8f0;
+  --tab-active-bg: #181a1f;
+  --tab-inactive-bg: #21242b;
+}
+
+[data-theme="amoled"] {
+  color-scheme: dark;
+  --bg-canvas: #000000;
+  --bg-surface: #07080a;
+  --bg-surface-hover: #171a20;
+  --bg-pdf-stage: #000000;
+  --bg-pdf-page: #ffffff;
+  --border-subtle: #363b45;
+  --border-strong: #b0b8c4;
+  --text-primary: #eef1f6;
+  --text-secondary: #c2c9d4;
+  --text-muted: #9aa3b0;
+  --accent: #7cbaf7;
+  --accent-hover: #99caf9;
+  --accent-fg: #04080e;
+  --accent-soft: #0f2238;
+  --danger: #f28282;
+  --danger-fg: #160707;
+  --danger-soft: #2b1012;
+  --success: #70c986;
+  --highlight-flash: rgba(124, 186, 247, 0.24);
+  --highlight-border: #7cbaf7;
+  --tab-active-bg: #000000;
+  --tab-inactive-bg: #0d0f12;
+}
+
+[data-theme="warm"] {
+  color-scheme: dark;
+  --bg-canvas: #1b1612;
+  --bg-surface: #251e18;
+  --bg-surface-hover: #332920;
+  --bg-pdf-stage: #14100c;
+  --bg-pdf-page: #ffffff;
+  --border-subtle: #4c3e32;
+  --border-strong: #ccb79f;
+  --text-primary: #f2e6d6;
+  --text-secondary: #d4c1aa;
+  --text-muted: #b39f87;
+  --accent: #eaa65c;
+  --accent-hover: #f3b876;
+  --accent-fg: #171008;
+  --accent-soft: #382515;
+  --danger: #f08975;
+  --danger-fg: #1b0b08;
+  --danger-soft: #381c16;
+  --success: #93c283;
+  --highlight-flash: rgba(234, 166, 92, 0.24);
+  --highlight-border: #eaa65c;
+  --tab-active-bg: #1b1612;
+  --tab-inactive-bg: #251e18;
+}
+
+/* Optional Document Theming: only applied when user opts in ([data-theme-doc="on"]) */
+[data-theme="light"][data-theme-doc="on"] {
+  --bg-pdf-page: #f7f4ec;
+}
+
+[data-theme="dark"][data-theme-doc="on"] {
+  --bg-pdf-page: #202226;
+}
+
+[data-theme="amoled"][data-theme-doc="on"] {
+  --bg-pdf-page: #121212;
+}
+
+[data-theme="warm"][data-theme-doc="on"] {
+  --bg-pdf-page: #221c16;
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    border-radius: 0px !important;
+    box-shadow: none !important;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+
+  .app-shell-viewport {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    text-wrap: balance;
+  }
+
+  .font-mono-tabular {
+    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  button,
+  a,
+  select,
+  input {
+    outline: none;
+  }
+
+  select option {
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  select:focus-visible,
+  input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+}
+
+[data-theme="dark"] body,
+[data-theme="amoled"] body,
+[data-theme="warm"] body {
+  letter-spacing: 0.008em;
+}
+
+/* PDF Canvas defaults to original unmodified colors so images and diagrams stay crisp */
+.pdf-page-canvas {
+  filter: none;
+}
+
+[data-theme="light"][data-theme-doc="on"] .pdf-page-canvas {
+  filter: sepia(0.06) brightness(0.97) contrast(0.97);
+}
+
+[data-theme="dark"][data-theme-doc="on"] .pdf-page-canvas {
+  filter: invert(0.87) hue-rotate(180deg) brightness(0.95) contrast(0.93);
+}
+
+[data-theme="amoled"][data-theme-doc="on"] .pdf-page-canvas {
+  filter: invert(0.92) hue-rotate(180deg) brightness(0.91) contrast(0.92);
+}
+
+[data-theme="warm"][data-theme-doc="on"] .pdf-page-canvas {
+  filter: invert(0.87) hue-rotate(180deg) sepia(0.32) brightness(0.91) contrast(0.92);
+}
+
+/* Crisp flat scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-surface);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-subtle);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Safe-area clearance: Android uses exact env inset; iOS/iPadOS standalone adds 24px floor for translucent status bar */
+.safe-area-top-bar {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-area-bottom-bar {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+[data-ios="true"][data-standalone="true"] .safe-area-top-bar {
+  padding-top: max(env(safe-area-inset-top, 0px), 24px);
+}
+
+@media (display-mode: standalone) {
+  [data-ios="true"] .safe-area-top-bar {
+    padding-top: max(env(safe-area-inset-top, 0px), 24px);
+  }
+}
+
+/* Question highlight flash animation */
+@keyframes questionFlash {
+  0% {
+    opacity: 0;
+    transform: scale(0.99);
+  }
+  15% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-question-flash {
+  animation: questionFlash 1.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Spoiler blur transition */
+.spoiler-masked {
+  filter: blur(6px);
+  user-select: none;
+  transition: filter 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.spoiler-revealed {
+  filter: blur(0px);
+  transition: filter 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-question-flash,
+  .spoiler-masked,
+  .spoiler-revealed {
+    animation: none;
+    transition: none;
+  }
+}

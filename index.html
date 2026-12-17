@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-theme-doc="off">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Key to Study" />
+    <meta name="theme-color" content="#e5e0d4" />
+    <link rel="manifest" href="./manifest.webmanifest?v=4" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=4" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png?v=4" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg?v=4" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=4" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./pwa-192x192.png?v=4" />
+    <title>Key to Study — Question Bank PDF &amp; Synchronized Answer Key Reader</title>
+    <meta
+      name="description"
+      content="Offline-first Question Bank PDF reader with synchronized section-aware Answer Keys for iPadOS Safari."
+    />
+    <meta property="og:title" content="Key to Study — Question Bank PDF &amp; Synchronized Answer Key Reader" />
+    <meta
+      property="og:description"
+      content="Offline-first Question Bank PDF reader with synchronized section-aware Answer Keys for iPadOS Safari."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var ua = navigator.userAgent || '';
+          var isIOS =
+            /iPad|iPhone|iPod/.test(ua) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+          if (isIOS) {
+            document.documentElement.setAttribute('data-ios', 'true');
+          }
+          var isStandalone =
+            window.navigator.standalone === true ||
+            (window.matchMedia &&
+              (window.matchMedia('(display-mode: standalone)').matches ||
+                window.matchMedia('(display-mode: fullscreen)').matches));
+          if (isStandalone) {
+            document.documentElement.setAttribute('data-standalone', 'true');
+          }
+          var themeColors = {
+            light: '#e5e0d4',
+            dark: '#21242b',
+            amoled: '#0d0f12',
+            warm: '#251e18',
+          };
+          var canvasColors = {
+            light: '#f5f2eb',
+            dark: '#181a1f',
+            amoled: '#000000',
+            warm: '#1b1612',
+          };
+          var saved = localStorage.getItem('keysplit_theme');
+          if (saved === 'light' || saved === 'dark' || saved === 'amoled' || saved === 'warm') {
+            document.documentElement.setAttribute('data-theme', saved);
+            if (saved !== 'light') document.documentElement.classList.add('dark');
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta && themeColors[saved]) meta.setAttribute('content', themeColors[saved]);
+            if (canvasColors[saved]) {
+              document.documentElement.style.backgroundColor = canvasColors[saved];
+            }
+          } else {
+            document.documentElement.style.backgroundColor = canvasColors.light;
+          }
+          var rawSettings = localStorage.getItem('keysplit_settings');
+          if (rawSettings) {
+            var parsed = JSON.parse(rawSettings);
+            document.documentElement.setAttribute(
+              'data-theme-doc',
+              parsed && parsed.applyThemeToDocument ? 'on' : 'off'
+            );
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <script
+      src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"
+      crossorigin="anonymous"
+      referrerpolicy="no-referrer"
+    ></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

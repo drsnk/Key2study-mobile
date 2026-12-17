@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Key to Study">
+  <rect width="512" height="512" fill="#0f4374" />
+  <!-- Open book outer cover -->
+  <path
+    d="M114 134h16v240h106c11 0 18 5 20 12 2-7 9-12 20-12h106V134h16v256H282c-10 0-16 4-20 12h-12c-4-8-10-12-20-12H114V134z"
+    fill="#f6f1e4"
+  />
+  <!-- Left page -->
+  <path
+    d="M148 118h76c14 0 24 8 26 20v220c-8-7-17-10-28-10h-74V118z"
+    fill="#f6f1e4"
+  />
+  <!-- Right page -->
+  <path
+    d="M364 118h-76c-14 0-24 8-26 20v220c8-7 17-10 28-10h74V118z"
+    fill="#f6f1e4"
+  />
+  <!-- Antique gold skeleton key centered inside the book -->
+  <g fill="#dca44a">
+    <!-- Trefoil bow -->
+    <circle cx="256" cy="186" r="24" />
+    <circle cx="232" cy="208" r="24" />
+    <circle cx="280" cy="208" r="24" />
+    <!-- Shaft -->
+    <rect x="247" y="220" width="18" height="122" rx="9" />
+    <!-- Key bit / teeth -->
+    <path d="M261 292h30v14h-14v10h14v16h-30z" />
+  </g>
+  <!-- Bow cutouts -->
+  <g fill="#f6f1e4">
+    <circle cx="256" cy="186" r="10" />
+    <circle cx="232" cy="208" r="11" />
+    <circle cx="280" cy="208" r="11" />
+  </g>
+</svg>
