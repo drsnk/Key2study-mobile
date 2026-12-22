@@ -20,10 +20,15 @@ export default defineConfig(() => {
         name: 'rewrite-pwa-paths-for-base',
         transformIndexHtml(html) {
           if (manifestPrefix === './') return html;
-          return html.replace(
-            /(href=")\.\/(manifest\.webmanifest|apple-touch-icon\.png|icon\.svg|favicon-32x32\.png|pwa-192x192\.png)/g,
-            `$1${manifestPrefix}$2`
-          );
+          return html
+            .replace(
+              /(href=")\.\/(manifest\.webmanifest|apple-touch-icon\.png|icon\.svg|favicon-32x32\.png|pwa-192x192\.png)/g,
+              `$1${manifestPrefix}$2`
+            )
+            .replace(
+              /(src=")\.\/(pdfjs\/pdf\.min\.js)/g,
+              `$1${manifestPrefix}$2`
+            );
         },
         closeBundle(error?: Error): void {
           if (error) {

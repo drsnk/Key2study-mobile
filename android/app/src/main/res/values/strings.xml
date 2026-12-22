@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Key to Study</string>
+    <string name="title_activity_main">Key to Study</string>
+    <string name="package_name">com.keytostudy.app</string>
+    <string name="custom_url_scheme">com.keytostudy.app</string>
+</resources>

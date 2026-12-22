@@ -14,6 +14,7 @@ import {
   getStorageStats,
   importBackupJson,
 } from '../lib/storage';
+import { saveBackupFileNative } from '../lib/androidBridge';
 import { AppSettings, BackupPayload, ThemeMode } from '../types';
 
 interface SettingsViewProps {
@@ -84,15 +85,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleExportBackup = async () => {
     try {
       const payload = await exportBackupJson(settings);
-      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      const dateTag = new Date().toISOString().slice(0, 10);
+      const fileName = `key-to-study-backup-${dateTag}.json`;
+      const jsonText = JSON.stringify(payload, null, 2);
+
+      const nativeResult = await saveBackupFileNative(fileName, jsonText);
+      if (nativeResult !== null) {
+        setStatusTone(nativeResult.ok ? 'neutral' : 'error');
+        setStatusMessage(
+          nativeResult.ok
+            ? `Exported ${payload.documents.length} docs and ${payload.annotations.length} annotated pages.`
+            : nativeResult.message
+        );
+        return;
+      }
+
+      const blob = new Blob([jsonText], {
         type: 'application/json',
       });
       const url = URL.createObjectURL(blob);
       try {
         const a = document.createElement('a');
-        const dateTag = new Date().toISOString().slice(0, 10);
         a.href = url;
-        a.download = `key-to-study-backup-${dateTag}.json`;
+        a.download = fileName;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);

@@ -19,6 +19,11 @@ import {
   saveSettings,
   updateDocumentMeta,
 } from './lib/storage';
+import {
+  IncomingPdfMeta,
+  readIncomingPdfBuffer,
+  syncAndroidSystemBars,
+} from './lib/androidBridge';
 import { AppSettings, DocumentRecord, ImportProgress } from './types';
 
 export default function App() {
@@ -58,6 +63,7 @@ export default function App() {
     if (themeMeta) {
       themeMeta.setAttribute('content', themeColorMap[settings.theme]);
     }
+    syncAndroidSystemBars(settings.theme, themeColorMap[settings.theme], canvasColorMap[settings.theme]);
     saveSettings(settings);
   }, [settings]);
 
@@ -269,6 +275,59 @@ export default function App() {
       setImportProgress(null);
     }
   }, [ingestPdfBuffer, refreshDocuments, handleOpenDocument]);
+
+  // Handle incoming PDFs opened/shared from Android ("Open with Key to Study")
+  useEffect(() => {
+    window.__onKeyToStudyIncomingPdf = async (meta: IncomingPdfMeta) => {
+      setErrorMessage(null);
+      setActiveTab({ kind: 'library' });
+      try {
+        const buffer = readIncomingPdfBuffer(meta);
+        const saved = await ingestPdfBuffer(buffer, meta.fileName || 'Document.pdf', 1, 1);
+        await refreshDocuments();
+        await handleOpenDocument(saved.hash);
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error
+            ? `Import failed: ${err.message}`
+            : 'Unable to open the incoming PDF file.'
+        );
+      } finally {
+        setImportProgress(null);
+      }
+    };
+    try {
+      window.KeyToStudyAndroid?.notifyAppReady();
+    } catch {
+      // Ignore outside native APK
+    }
+    return () => {
+      delete window.__onKeyToStudyIncomingPdf;
+    };
+  }, [ingestPdfBuffer, refreshDocuments, handleOpenDocument]);
+
+  // Handle Android hardware Back button navigation before exiting the app
+  useEffect(() => {
+    window.__onKeyToStudyBackPress = () => {
+      if (showOnboarding) {
+        markOnboardingSeen();
+        setShowOnboarding(false);
+        return true;
+      }
+      if (activeTab.kind === 'settings') {
+        setActiveTab(previousTab);
+        return true;
+      }
+      if (activeTab.kind === 'document') {
+        setActiveTab({ kind: 'library' });
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete window.__onKeyToStudyBackPress;
+    };
+  }, [showOnboarding, activeTab, previousTab]);
 
   const handleUpdateDocumentRecord = useCallback((updated: DocumentRecord) => {
     setDocuments((prev) => prev.map((d) => (d.hash === updated.hash ? updated : d)));

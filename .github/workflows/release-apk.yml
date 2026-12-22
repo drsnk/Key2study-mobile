@@ -1,0 +1,99 @@
+name: Build and Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing or new release tag (e.g. v1.0)'
+        required: true
+        type: string
+      overwrite:
+        description: 'Overwrite existing APK asset if already attached'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Ensure Android SDK 36 is installed
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" > /dev/null
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
+
+      - name: Build Android release APK
+        run: |
+          npm run lint
+          npm run android:apk
+
+      - name: Rename APK for release
+        id: apk
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          APK_NAME="KeyToStudy-${TAG}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$APK_NAME"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          sha256sum "$APK_NAME"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KeyToStudy-${{ steps.apk.outputs.tag }}-apk
+          path: ${{ steps.apk.outputs.name }}
+
+      - name: Attach APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.apk.outputs.tag }}
+          APK_NAME: ${{ steps.apk.outputs.name }}
+          OVERWRITE: ${{ inputs.overwrite || false }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            EXISTING=$(gh release view "$TAG" --json assets --jq ".assets[] | select(.name == \"${APK_NAME}\") | .name")
+            if [ -n "$EXISTING" ] && [ "$OVERWRITE" != "true" ]; then
+              echo "Asset $APK_NAME already attached to release $TAG; skipping overwrite."
+              exit 0
+            fi
+            gh release upload "$TAG" "$APK_NAME" --clobber
+          else
+            gh release create "$TAG" "$APK_NAME" \
+              --title "Key to Study ${TAG}" \
+              --generate-notes
+          fi

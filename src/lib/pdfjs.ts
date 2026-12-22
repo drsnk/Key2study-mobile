@@ -77,17 +77,23 @@ declare global {
   }
 }
 
+const baseUrl = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || './';
+const LOCAL_BASE = `${baseUrl.replace(/\/?$/, '/')}pdfjs`;
 const CDNJS_BASE = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174';
 const JSDELIVR_BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build';
 
 let loadPromise: Promise<PdfJsLib> | null = null;
+let workerSrcSelected = `${LOCAL_BASE}/pdf.worker.min.js`;
+let cMapUrlSelected = `${LOCAL_BASE}/cmaps/`;
 
-function injectScript(src: string): Promise<void> {
+function injectScript(src: string, crossOrigin?: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.src = src;
     script.async = true;
-    script.crossOrigin = 'anonymous';
+    if (crossOrigin) {
+      script.crossOrigin = crossOrigin;
+    }
     script.onload = () => resolve();
     script.onerror = () => reject(new Error(`Failed to load ${src}`));
     document.head.appendChild(script);
@@ -97,7 +103,7 @@ function injectScript(src: string): Promise<void> {
 export async function getPdfJs(): Promise<PdfJsLib> {
   if (window.pdfjsLib) {
     if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = `${CDNJS_BASE}/pdf.worker.min.js`;
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrcSelected;
     }
     return window.pdfjsLib;
   }
@@ -105,20 +111,36 @@ export async function getPdfJs(): Promise<PdfJsLib> {
   if (!loadPromise) {
     loadPromise = (async () => {
       try {
-        await injectScript(`${CDNJS_BASE}/pdf.min.js`);
+        await injectScript(`${LOCAL_BASE}/pdf.min.js`);
         if (window.pdfjsLib) {
-          window.pdfjsLib.GlobalWorkerOptions.workerSrc = `${CDNJS_BASE}/pdf.worker.min.js`;
+          workerSrcSelected = `${LOCAL_BASE}/pdf.worker.min.js`;
+          cMapUrlSelected = `${LOCAL_BASE}/cmaps/`;
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrcSelected;
+          return window.pdfjsLib;
+        }
+      } catch {
+        // Fallback to CDN if bundled assets are unavailable
+      }
+
+      try {
+        await injectScript(`${CDNJS_BASE}/pdf.min.js`, 'anonymous');
+        if (window.pdfjsLib) {
+          workerSrcSelected = `${CDNJS_BASE}/pdf.worker.min.js`;
+          cMapUrlSelected = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/';
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrcSelected;
           return window.pdfjsLib;
         }
       } catch {
         // Fallback to jsDelivr CDN
       }
 
-      await injectScript(`${JSDELIVR_BASE}/pdf.min.js`);
+      await injectScript(`${JSDELIVR_BASE}/pdf.min.js`, 'anonymous');
       if (!window.pdfjsLib) {
-        throw new Error('Unable to load PDF.js from CDN. Check network access.');
+        throw new Error('Unable to load PDF.js. Check bundled assets or network access.');
       }
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = `${JSDELIVR_BASE}/pdf.worker.min.js`;
+      workerSrcSelected = `${JSDELIVR_BASE}/pdf.worker.min.js`;
+      cMapUrlSelected = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/';
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrcSelected;
       return window.pdfjsLib;
     })();
   }
@@ -132,7 +154,7 @@ export async function openPdfDocumentFromBuffer(buffer: ArrayBuffer): Promise<Pd
   const copy = new Uint8Array(buffer.slice(0));
   const loadingTask = pdfjs.getDocument({
     data: copy,
-    cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/',
+    cMapUrl: cMapUrlSelected,
     cMapPacked: true,
   });
   return loadingTask.promise;
