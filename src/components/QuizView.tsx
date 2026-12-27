@@ -1120,7 +1120,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
 
         {/* Sticky Launch Bar */}
         <div className="fixed bottom-[calc(2.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(3.125rem+env(safe-area-inset-bottom,0px))] left-0 right-0 z-30 px-0 sm:px-4 pointer-events-none">
-          <div className="pointer-events-auto mx-auto max-w-3xl border-t sm:border border-[var(--border-subtle)] bg-[var(--bg-surface)]/98 backdrop-blur-md px-3.5 py-2 flex items-center justify-between gap-3">
+          <div className="pointer-events-auto mx-auto max-w-3xl border-t sm:border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="text-xs font-semibold text-[var(--text-primary)] font-mono-tabular">{launchCount} {launchCount === 1 ? 'Question' : 'Questions'} Ready</div>
               <div className="text-[10.5px] text-[var(--text-muted)] font-mono-tabular truncate">
@@ -1719,7 +1719,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
 
       {/* Bottom Quiz Nav Bar */}
       <footer className="fixed bottom-[calc(2.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(3.125rem+env(safe-area-inset-bottom,0px))] left-0 right-0 z-30 px-0 sm:px-4 pointer-events-none">
-        <div className="pointer-events-auto mx-auto max-w-2xl border-t sm:border border-[var(--border-subtle)] bg-[var(--bg-surface)]/98 backdrop-blur-md px-3 py-2 flex items-center justify-between gap-2">
+        <div className="pointer-events-auto mx-auto max-w-2xl border-t sm:border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 flex items-center justify-between gap-2">
           <button type="button" disabled={currentIndex === 0} onClick={goPrev} className="h-9 px-3 border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer disabled:opacity-35">
             <ChevronLeft className="w-3.5 h-3.5" />
             <span>Prev</span>

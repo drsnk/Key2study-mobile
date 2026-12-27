@@ -41,11 +41,11 @@ export const TopTabBar: React.FC<TopTabBarProps> = ({
 
   return (
     <nav
-      className="fixed bottom-0 left-0 right-0 z-40 pointer-events-none px-0 sm:px-4 pb-[env(safe-area-inset-bottom,0px)] sm:pb-[calc(0.375rem+env(safe-area-inset-bottom,0px))] select-none bg-[var(--tab-inactive-bg)]/98 sm:bg-transparent backdrop-blur-md sm:backdrop-blur-none"
+      className="fixed bottom-0 left-0 right-0 z-40 pointer-events-none px-0 sm:px-4 pb-[env(safe-area-inset-bottom,0px)] sm:pb-[calc(0.375rem+env(safe-area-inset-bottom,0px))] select-none bg-[var(--tab-inactive-bg)] sm:bg-transparent"
       aria-label="Primary navigation"
     >
       <div
-        className="pointer-events-auto mx-auto max-w-5xl h-10 sm:h-11 w-full flex items-stretch border-t sm:border border-[var(--border-subtle)]/80 bg-[var(--tab-inactive-bg)]/98 backdrop-blur-md"
+        className="pointer-events-auto mx-auto max-w-5xl h-10 sm:h-11 w-full flex items-stretch border-t sm:border border-[var(--border-subtle)]/80 bg-[var(--tab-inactive-bg)]"
         role="tablist"
         aria-label="Open documents and navigation"
       >

@@ -519,7 +519,7 @@ export default function App() {
     <div className="app-shell-viewport flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* Subtle safe-area shield so scrolled content stays clear of Android/iOS status bar icons */}
       <div
-        className="fixed top-0 left-0 right-0 h-[env(safe-area-inset-top,0px)] bg-[var(--bg-canvas)]/95 backdrop-blur-sm z-40 pointer-events-none"
+        className="fixed top-0 left-0 right-0 h-[env(safe-area-inset-top,0px)] bg-[var(--bg-canvas)] z-40 pointer-events-none"
         aria-hidden="true"
       />
 

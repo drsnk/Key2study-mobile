@@ -172,8 +172,13 @@
   button,
   a,
   select,
-  input {
+  input,
+  [role="button"],
+  [role="tab"],
+  [role="switch"],
+  [role="radio"] {
     outline: none;
+    touch-action: manipulation;
   }
 
   select option {

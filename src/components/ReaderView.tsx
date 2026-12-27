@@ -2585,7 +2585,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 top: `clamp(calc(1.25rem + env(safe-area-inset-top, 0px)), calc(${sideDockYRatio * 100}% - 6.5rem), calc(100% - 21rem - env(safe-area-inset-bottom, 0px)))`,
               }
         }
-        className={`fixed z-30 border border-[var(--border-subtle)]/75 bg-[var(--bg-surface)]/88 backdrop-blur-md flex flex-col divide-y divide-[var(--border-subtle)]/45 select-none transition-[opacity,width] ${
+        className={`fixed z-30 border border-[var(--border-subtle)]/75 bg-[var(--bg-surface)]/95 flex flex-col divide-y divide-[var(--border-subtle)]/45 select-none transition-[opacity,width] ${
           isSideDockCollapsed ? 'w-7 opacity-75 hover:opacity-100' : 'w-9 sm:w-10 opacity-95'
         } ${
           dockDragState
@@ -2752,7 +2752,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         aria-hidden={!showFloatingToolbar}
       >
         <div
-          className={`mx-auto max-w-5xl border-t sm:border border-b-0 border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/96 backdrop-blur-md ${
+          className={`mx-auto max-w-5xl border-t sm:border border-b-0 border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] ${
             showFloatingToolbar ? 'pointer-events-auto' : 'pointer-events-none'
           }`}
         >
