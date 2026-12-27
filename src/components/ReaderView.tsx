@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   Bookmark,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
-  Contrast,
   CornerUpLeft,
   Eraser,
   Eye,
@@ -11,11 +12,12 @@ import {
   GripHorizontal,
   Hand,
   Highlighter,
+  KeyRound,
   Pencil,
   PenTool,
-  Scissors,
-  Shuffle,
+  SlidersHorizontal,
   Trash2,
+  Type,
   Undo2,
   X,
 } from 'lucide-react';
@@ -30,7 +32,10 @@ import {
 import {
   getDocumentAnnotations,
   getFileBuffer,
+  recordQuestionAttempt,
   savePageAnnotations,
+  saveQuestionNote,
+  triggerHapticFeedback,
   updateDocumentMeta,
 } from '../lib/storage';
 import {
@@ -47,11 +52,22 @@ import {
 } from '../types';
 import { PdfPageCanvas } from './PdfPageCanvas';
 import { AnswerKeyPanel } from './AnswerKeyPanel';
+import { ReflowReaderPane } from './ReflowReaderPane';
+import { SectionPickerSheet } from './SectionPickerSheet';
+
+export interface ReaderJumpTarget {
+  page: number;
+  sectionId: string;
+  qNo: string;
+  nonce: number;
+}
 
 interface ReaderViewProps {
   docRecord: DocumentRecord;
   settings: AppSettings;
   isActiveTab: boolean;
+  pendingJumpTarget?: ReaderJumpTarget | null;
+  onJumpTargetConsumed?: () => void;
   onUpdateDocument: (updated: DocumentRecord) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
 }
@@ -76,6 +92,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   docRecord,
   settings,
   isActiveTab,
+  pendingJumpTarget,
+  onJumpTargetConsumed,
   onUpdateDocument,
   onUpdateSettings,
 }) => {
@@ -102,6 +120,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [isDraggingSplit, setIsDraggingSplit] = useState<boolean>(false);
   const reopenAfterSelectRef = useRef<boolean>(false);
   const [isToolbarVisible, setIsToolbarVisible] = useState<boolean>(true);
+  const [bottomSheetMode, setBottomSheetMode] = useState<'sections' | 'display' | null>(null);
+  const [isSideDockCollapsed, setIsSideDockCollapsed] = useState<boolean>(false);
 
   // Active section, question highlight & spoiler reveal state
   const [parsedMap, setParsedMap] = useState<ParsedDocumentMap | null>(docRecord.parsedMap);
@@ -521,6 +541,33 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     });
   }, [pdfDoc, isLoading, pageSizes.length, docRecord.lastScrollPage, docRecord.lastScrollY]);
 
+  // Exact question jump & flash highlight when navigating from Quiz Mode
+  useEffect(() => {
+    if (!pendingJumpTarget || !pdfDoc || isLoading || pageSizes.length === 0) return;
+    const { page, sectionId, qNo, nonce } = pendingJumpTarget;
+    const clampedPage = Math.max(1, Math.min(pdfDoc.numPages, page));
+    if (sectionId && parsedMap?.sections.some((s) => s.id === sectionId)) {
+      setActiveSectionId(sectionId);
+    }
+    setActiveQNo(qNo);
+    setActiveQuestionKey(`${clampedPage}:${qNo}`);
+    setFlashHighlight({ page: clampedPage, qNo, kind: 'question', nonce });
+    const targetSec = parsedMap?.sections.find((s) => s.id === sectionId);
+    const targetAnchor = targetSec?.questions.find((q) => q.page === clampedPage && q.qNo === qNo);
+    const yNorm = targetAnchor?.yNorm ?? 0;
+
+    requestAnimationFrame(() => {
+      const pane = scrollPaneRef.current;
+      const el = pageWrapperRefs.current.get(clampedPage);
+      if (pane && el) {
+        const nextTop = Math.max(0, el.offsetTop + el.offsetHeight * yNorm - 88);
+        pane.scrollTo({ top: nextTop, behavior: 'auto' });
+        lastScrollTopRef.current = nextTop;
+      }
+    });
+    onJumpTargetConsumed?.();
+  }, [pendingJumpTarget, pdfDoc, isLoading, pageSizes.length, parsedMap, onJumpTargetConsumed]);
+
   // IntersectionObserver for Virtualized Canvas Rendering (fires once pages are mounted after isLoading becomes false)
   useEffect(() => {
     const root = scrollPaneRef.current;
@@ -874,8 +921,15 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     selectionRole,
   ]);
 
+  const readMode = settings.readMode ?? 'pdf';
+  const readerFontSize = settings.readerFontSize ?? 16;
+  const cropSideMargins = settings.cropSideMargins !== false;
+
   const showFloatingToolbar =
     isToolbarVisible ||
+    isRightOpen ||
+    readMode === 'reader' ||
+    bottomSheetMode !== null ||
     tool !== 'pan' ||
     selectionRole !== null ||
     isLoading ||
@@ -890,12 +944,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       programmaticScrollLockUntilRef.current = Date.now() + 750;
       currentYNormRef.current = yNorm;
       const croppedRelY = Math.min(1, Math.max(0, (yNorm - cropTopFrac) / visiblePageFrac));
-      const topClearance = showFloatingToolbar ? 114 : 64;
+      const topClearance = 36;
       const targetTop = Math.max(0, el.offsetTop + croppedRelY * el.offsetHeight - topClearance);
       pane.scrollTo({ top: targetTop, behavior: 'smooth' });
       setCurrentPage(pageNumber);
     },
-    [cropTopFrac, visiblePageFrac, showFloatingToolbar]
+    [cropTopFrac, visiblePageFrac]
   );
 
   // Canonical Question n navigation: links both PDF Question n and Answer Key n in one place
@@ -2203,324 +2257,134 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     activeCompositeKey && bookmarkedSet.has(activeCompositeKey)
   );
 
+  const activeSectionObj =
+    sections.find((s) => s.id === activeSectionId) ?? sections[0] ?? null;
+  const activeSectionIdx = activeSectionObj
+    ? sections.findIndex((s) => s.id === activeSectionObj.id)
+    : -1;
+  const activeSectionDisplayTitle = activeSectionObj
+    ? formatSectionDisplayTitle(activeSectionObj.title, Math.max(0, activeSectionIdx))
+    : 'Chapters';
+  const activeSectionQuestions = activeSectionObj?.questions ?? [];
+
+  const handleToggleRevealForQuestion = useCallback(
+    (q: QuestionAnchor) => {
+      const secId = q.linkedAnswerSectionId ?? q.sectionId ?? activeSectionId;
+      const key = `${secId}:${q.numericNo}`;
+      setActiveSectionId(secId);
+      setActiveQNo(String(q.numericNo));
+      setActiveQuestionKey(`${q.page}:${q.qNo}`);
+      setInlineRevealedKeys((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+      setRevealedKeys((prev) => {
+        if (prev.has(key)) return prev;
+        const next = new Set(prev);
+        next.add(key);
+        return next;
+      });
+    },
+    [activeSectionId]
+  );
+
+  const handleToggleBookmarkForQuestion = useCallback(
+    (q: QuestionAnchor) => {
+      const secId = q.linkedAnswerSectionId ?? q.sectionId ?? activeSectionId;
+      handleToggleBookmark(secId, q.numericNo);
+      setActiveSectionId(secId);
+      setActiveQNo(String(q.numericNo));
+      setActiveQuestionKey(`${q.page}:${q.qNo}`);
+    },
+    [activeSectionId, handleToggleBookmark]
+  );
+
+  const handleViewQuestionInPdf = useCallback(
+    (q: QuestionAnchor) => {
+      const secId = q.linkedAnswerSectionId ?? q.sectionId ?? activeSectionId;
+      onUpdateSettings({ readMode: 'pdf' });
+      // Wait a tick for PDF scroll pane to mount before jumping cleanly to the question
+      window.setTimeout(() => {
+        navigateToQuestion(secId, q.numericNo);
+      }, 60);
+    },
+    [activeSectionId, onUpdateSettings, navigateToQuestion]
+  );
+
+  const handleJumpExplanationForQuestion = useCallback(
+    (q: QuestionAnchor) => {
+      const secId = q.linkedAnswerSectionId ?? q.sectionId ?? activeSectionId;
+      onUpdateSettings({ readMode: 'pdf' });
+      window.setTimeout(() => {
+        navigateToExplanation(secId, q.numericNo);
+      }, 60);
+    },
+    [activeSectionId, onUpdateSettings, navigateToExplanation]
+  );
+
   return (
     <div
       ref={containerRef}
       onPointerMove={(e) => {
-        if (e.pointerType === 'mouse' && e.clientY < 116 && !isToolbarVisible) {
+        if (e.pointerType === 'mouse' && e.clientY > window.innerHeight - 140 && !isToolbarVisible) {
           setIsToolbarVisible(true);
         }
       }}
       className="flex-1 flex flex-col min-h-0 w-full overflow-hidden bg-[var(--bg-canvas)] relative"
     >
-      {/* FLOATING AUTO-HIDE READER TOOLBAR (sits directly beneath the floating TopTabBar) */}
-      <div
-        className={`fixed top-[calc(3.625rem+env(safe-area-inset-top,0px))] left-2.5 right-2.5 sm:left-4 sm:right-4 z-30 pointer-events-none transition-[transform,opacity] duration-200 ease-out ${
-          showFloatingToolbar ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-4'
-        }`}
-        aria-hidden={!showFloatingToolbar}
-      >
-        <div
-          className={`mx-auto max-w-4xl border border-[var(--border-strong)]/45 bg-[var(--bg-surface)]/95 backdrop-blur-md ${
-            showFloatingToolbar ? 'pointer-events-auto' : 'pointer-events-none'
-          }`}
-        >
-          <div className="h-12 md:h-11 px-2 flex items-center justify-between gap-1.5">
-            {/* Section / Chapter Selection */}
-            <div className="flex-1 min-w-0 flex items-center">
-              <label htmlFor="toolbar-section-selector" className="sr-only">
-                Select Chapter or Section
-              </label>
-              <select
-                id="toolbar-section-selector"
-                value={activeSectionId}
-                onChange={(e) => handleSelectSection(e.target.value, true)}
-                aria-label="Select Chapter or Section"
-                title="Jump to Chapter / Section"
-                className="w-full h-9 md:h-8 px-2 text-xs font-medium bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:border-[var(--accent)] cursor-pointer truncate"
-              >
-                {sections.length > 0 ? (
-                  sections.map((sec, idx) => (
-                    <option key={sec.id} value={sec.id}>
-                      {formatSectionDisplayTitle(sec.title, idx)} (pp.{sec.startPage}–{sec.endPage})
-                    </option>
-                  ))
-                ) : (
-                  <option value={activeSectionId}>Chapters</option>
-                )}
-              </select>
-            </div>
-
-            <div className="h-4 w-px bg-[var(--border-subtle)] shrink-0" aria-hidden="true" />
-
-            {/* Apply Theme to Page + Crop Toggle (plus Annotation Tools only when enabled in Settings) */}
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSettings({ applyThemeToDocument: !settings.applyThemeToDocument })
-                }
-                aria-pressed={settings.applyThemeToDocument}
-                aria-label="Apply theme to PDF page"
-                title={
-                  settings.applyThemeToDocument
-                    ? 'Page theme ON — click to preserve original PDF colors'
-                    : 'Apply theme to PDF pages'
-                }
-                className={`w-10 h-10 md:w-8 md:h-8 flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
-                  settings.applyThemeToDocument
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'border-transparent text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] hover:border-[var(--border-subtle)]'
-                }`}
-              >
-                <Contrast className="w-4 h-4 md:w-3.5 md:h-3.5" strokeWidth={2} />
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSettings({ cropHeaderFooter: !settings.cropHeaderFooter })
-                }
-                aria-pressed={settings.cropHeaderFooter}
-                aria-label="Crop headers and footers"
-                title={
-                  settings.cropHeaderFooter
-                    ? 'Crop ON — headers & footers trimmed'
-                    : 'Crop headers & footers OFF'
-                }
-                className={`w-10 h-10 md:w-8 md:h-8 flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
-                  settings.cropHeaderFooter
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'border-transparent text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] hover:border-[var(--border-subtle)]'
-                }`}
-              >
-                <Scissors className="w-4 h-4 md:w-3.5 md:h-3.5" strokeWidth={2} />
-              </button>
-
-              {settings.showAnnotationTools && (
-                <>
-                  <div className="h-4 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" aria-hidden="true" />
-                  <div className="flex items-center gap-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setTool('pan')}
-                      aria-pressed={tool === 'pan'}
-                      aria-label="Scroll and select questions"
-                      title="Scroll & select questions (1)"
-                      className={`w-10 h-10 md:w-8 md:h-8 flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
-                        tool === 'pan'
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'border-transparent text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] hover:border-[var(--border-subtle)]'
-                      }`}
-                    >
-                      <Hand className="w-4 h-4" strokeWidth={2} />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setTool('pen')}
-                      aria-pressed={tool === 'pen'}
-                      aria-label={stylusDetected ? 'Stylus connected — Freehand pen' : 'Freehand pen'}
-                      title={
-                        stylusDetected
-                          ? 'Stylus connected (2) — stylus draws while fingers scroll, pan & zoom'
-                          : 'Freehand pen (2)'
-                      }
-                      className={`w-10 h-10 md:w-8 md:h-8 flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
-                        tool === 'pen'
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'border-transparent text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] hover:border-[var(--border-subtle)]'
-                      }`}
-                    >
-                      {stylusDetected ? (
-                        <Pencil className="w-4 h-4" strokeWidth={2} />
-                      ) : (
-                        <PenTool className="w-4 h-4" strokeWidth={2} />
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setTool('highlighter')}
-                      aria-pressed={tool === 'highlighter'}
-                      aria-label="Highlighter"
-                      title="Highlighter (3)"
-                      className={`w-10 h-10 md:w-8 md:h-8 flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
-                        tool === 'highlighter'
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'border-transparent text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] hover:border-[var(--border-subtle)]'
-                      }`}
-                    >
-                      <Highlighter className="w-4 h-4" strokeWidth={2} />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setTool('eraser')}
-                      aria-pressed={tool === 'eraser'}
-                      aria-label="Stroke eraser"
-                      title="Stroke eraser (4)"
-                      className={`w-10 h-10 md:w-8 md:h-8 flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
-                        tool === 'eraser'
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'border-transparent text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] hover:border-[var(--border-subtle)]'
-                      }`}
-                    >
-                      <Eraser className="w-4 h-4" strokeWidth={2} />
-                    </button>
-                  </div>
-
-                  {/* Desktop Inline Swatches for active ink tool */}
-                  {(tool === 'pen' || tool === 'highlighter') && (
-                    <div className="hidden md:flex items-center gap-1 pl-1">
-                      {(tool === 'pen' ? PEN_COLORS : HIGHLIGHTER_COLORS).map((c) => {
-                        const selected = (tool === 'pen' ? penColor : highlighterColor) === c;
-                        return (
-                          <button
-                            key={c}
-                            type="button"
-                            onClick={() =>
-                              tool === 'pen' ? setPenColor(c) : setHighlighterColor(c)
-                            }
-                            aria-label={`Select color ${c}`}
-                            className={`w-4 h-4 border cursor-pointer transition-transform ${
-                              selected
-                                ? 'border-2 border-[var(--accent)] scale-110'
-                                : 'border-[var(--border-strong)]/70 hover:border-[var(--border-strong)]'
-                            }`}
-                            style={{ backgroundColor: c }}
-                          />
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Undo & Clear */}
-                  {currentPageStrokeCount > 0 && (
-                    <div
-                      className={`items-center gap-0.5 ${
-                        tool === 'pen' || tool === 'highlighter' ? 'hidden md:flex' : 'flex'
-                      }`}
-                    >
-                      <div className="h-4 w-px bg-[var(--border-subtle)] mx-0.5" aria-hidden="true" />
-                      <button
-                        type="button"
-                        onClick={handleUndoPageStroke}
-                        title={`Undo last stroke on page ${currentPage}`}
-                        aria-label="Undo last stroke"
-                        className="w-10 h-10 md:w-8 md:h-8 flex items-center justify-center border border-transparent text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] hover:border-[var(--border-subtle)] cursor-pointer shrink-0"
-                      >
-                        <Undo2 className="w-4 h-4" strokeWidth={2} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleClearPageStrokes}
-                        title={`Clear all annotations on page ${currentPage}`}
-                        aria-label="Clear page annotations"
-                        className="w-10 h-10 md:w-8 md:h-8 flex items-center justify-center border border-transparent text-[var(--text-primary)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] hover:border-[var(--danger)] cursor-pointer shrink-0"
-                      >
-                        <Trash2 className="w-4 h-4" strokeWidth={2} />
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Mobile Contextual Ink Color Palette Bar (shown only when annotation tools setting is ON and Pen/Highlighter active) */}
-          {settings.showAnnotationTools && (tool === 'pen' || tool === 'highlighter') && (
-            <div className="md:hidden h-11 px-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-                  {tool === 'pen' ? 'Ink' : 'Highlight'}
-                </span>
-                <div className="flex items-center gap-2">
-                  {(tool === 'pen' ? PEN_COLORS : HIGHLIGHTER_COLORS).map((c) => {
-                    const selected = (tool === 'pen' ? penColor : highlighterColor) === c;
-                    return (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() =>
-                          tool === 'pen' ? setPenColor(c) : setHighlighterColor(c)
-                        }
-                        aria-label={`Select color ${c}`}
-                        className={`w-7 h-7 border cursor-pointer transition-transform ${
-                          selected
-                            ? 'border-2 border-[var(--accent)] scale-105'
-                            : 'border-[var(--border-strong)]/70'
-                        }`}
-                        style={{ backgroundColor: c }}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-
-              {currentPageStrokeCount > 0 && (
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={handleUndoPageStroke}
-                    title={`Undo last stroke on page ${currentPage}`}
-                    aria-label="Undo last stroke"
-                    className="w-10 h-9 flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)] cursor-pointer"
-                  >
-                    <Undo2 className="w-4 h-4" strokeWidth={2} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleClearPageStrokes}
-                    title={`Clear all annotations on page ${currentPage}`}
-                    aria-label="Clear page annotations"
-                    className="w-10 h-9 flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--danger)] cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" strokeWidth={2} />
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Active PDF Region Selection Banner (when calibrating TOC / Title / Key / Answer / Explanation) */}
-          {selectionRole && (
-            <div className="px-3 py-2 border-t border-[var(--accent)] bg-[var(--accent-soft)] flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[var(--accent)] leading-snug">
-                Drag on a PDF page to mark{' '}
-                {selectionRole === 'toc'
-                  ? 'Table of Contents'
-                  : selectionRole === 'title'
-                  ? 'a Section Title'
-                  : selectionRole === 'answerKey'
-                  ? 'an Answer Key Table'
-                  : selectionRole === 'correctAnswer'
-                  ? 'a Correct Answer Indicator'
-                  : 'where Explanations start'}
-                .
-              </span>
-              <button
-                type="button"
-                onClick={() => handleStartSelectRole(null)}
-                className="h-9 px-3 border border-[var(--accent)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--accent)] flex items-center gap-1 shrink-0 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Cancel</span>
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* PDF PANE (Full screen when Answer Key is hidden; Top pane when Answer Key is open below) */}
+      {/* PDF / READER PANE (Full screen when Answer Key is hidden; Top pane when Answer Key is open below) */}
       <section
         className={`flex flex-col min-w-0 min-h-0 bg-[var(--bg-pdf-stage)] ${
           !isRightOpen ? 'flex-1 w-full' : 'w-full shrink-0'
         }`}
         style={isRightOpen ? { height: `${bottomSplitRatio * 100}%` } : undefined}
-        aria-label="PDF Reader"
+        aria-label={readMode === 'reader' ? 'Readable Question View' : 'PDF Reader'}
       >
-        {/* Continuous Vertical Scroll PDF Container */}
+        {readMode === 'reader' && pdfDoc && !isLoading && !loadError ? (
+          <ReflowReaderPane
+            pdfDoc={pdfDoc}
+            sectionTitle={activeSectionDisplayTitle}
+            questions={activeSectionQuestions}
+            activeQuestionKey={activeQuestionKey}
+            bookmarkedKeys={bookmarkedSet}
+            revealedInlineKeys={inlineRevealedKeys}
+            quizProgress={docRecord.quizProgress}
+            questionNotes={docRecord.questionNotes}
+            invertMediaInDarkMode={settings.theme !== 'light' && Boolean(settings.dimMediaInDarkMode)}
+            fontSize={readerFontSize}
+            cropTopFrac={cropTopFrac}
+            cropBottomFrac={cropBottomFrac}
+            bottomInsetClass={
+              isRightOpen
+                ? 'pb-4'
+                : 'pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] sm:pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))]'
+            }
+            onChangeFontSize={(next) => onUpdateSettings({ readerFontSize: next })}
+            onSelectQuestion={handleSelectQuestionOnPage}
+            onToggleRevealQuestion={handleToggleRevealForQuestion}
+            onAnswerQuestion={(q, choiceLabel, isCorrect) => {
+              triggerHapticFeedback(isCorrect ? 'correct' : 'wrong', settings.hapticsEnabled ?? true);
+              const secId = q.linkedAnswerSectionId ?? q.sectionId ?? activeSectionId;
+              const qKey = `${secId}:${q.numericNo}`;
+              recordQuestionAttempt(docRecord.hash, qKey, isCorrect, choiceLabel).then((updated) => {
+                if (updated) onUpdateDocument(updated);
+              });
+            }}
+            onSaveNote={(q, noteText) => {
+              const secId = q.linkedAnswerSectionId ?? q.sectionId ?? activeSectionId;
+              const qKey = `${secId}:${q.numericNo}`;
+              saveQuestionNote(docRecord.hash, qKey, noteText).then((updated) => {
+                if (updated) onUpdateDocument(updated);
+              });
+            }}
+            onToggleBookmarkQuestion={handleToggleBookmarkForQuestion}
+            onJumpToExplanation={handleJumpExplanationForQuestion}
+            onViewInPdf={handleViewQuestionInPdf}
+          />
+        ) : (
+        /* Continuous Vertical Scroll PDF Container */
         <div
           ref={scrollPaneRef}
           onScroll={handlePdfScroll}
@@ -2551,8 +2415,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           style={{
             touchAction: 'pan-y',
           }}
-          className={`flex-1 min-h-0 px-0 sm:px-2 md:px-4 pt-[calc(6.5rem+env(safe-area-inset-top,0px))] ${
-            isRightOpen ? 'pb-2' : 'pb-[calc(4rem+env(safe-area-inset-bottom,0px))]'
+          className={`flex-1 min-h-0 px-0 sm:px-2 md:px-4 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] ${
+            isRightOpen ? 'pb-2' : 'pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] sm:pb-[calc(6.25rem+env(safe-area-inset-bottom,0px))]'
           } relative overscroll-x-none ${
             allowHorizontalScroll ? 'overflow-auto' : 'overflow-y-auto overflow-x-hidden'
           }`}
@@ -2617,6 +2481,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                         stylusDetected={stylusDetected}
                         suppressRasterWatermarks={Boolean(docRecord.watermarksRemoved)}
                         cropHeaderFooter={settings.cropHeaderFooter}
+                        cropSideMargins={cropSideMargins}
                         cropTopFrac={cropTopFrac}
                         cropBottomFrac={cropBottomFrac}
                         isFirstPage={pNum === 1}
@@ -2637,6 +2502,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             )
           )}
         </div>
+        )}
       </section>
 
       {/* VERTICAL RESIZE HANDLE (PDF above, Answer Key below) */}
@@ -2666,7 +2532,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       {/* ANSWER KEY PANE (appears below the questions; hidden by default) */}
       {isRightOpen && (
         <div
-          className="w-full min-h-[180px] shrink-0 overflow-hidden"
+          className="w-full min-h-[180px] shrink-0 overflow-hidden pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:pb-[calc(5.875rem+env(safe-area-inset-bottom,0px))]"
           style={{ height: `${(1 - bottomSplitRatio) * 100}%` }}
         >
           <AnswerKeyPanel
@@ -2709,200 +2575,495 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
       )}
 
-      {/* FLOATING DRAGGABLE SIDE ACTION STACK (Prev/Next Arrows, Reveal Answer, Bookmark, Switch Left/Right, Drag) */}
+      {/* SLIM COLLAPSIBLE SIDE ACTION RAIL (Drag to reposition, 1-tap collapse for unobstructed reading) */}
       <div
         ref={sideDockRef}
         style={
           dockDragState
             ? { left: `${dockDragState.x}px`, top: `${dockDragState.y}px` }
             : {
-                top: `clamp(4.25rem, calc(${sideDockYRatio * 100}% - 8rem), calc(100% - 22.5rem))`,
+                top: `clamp(calc(1.25rem + env(safe-area-inset-top, 0px)), calc(${sideDockYRatio * 100}% - 6.5rem), calc(100% - 21rem - env(safe-area-inset-bottom, 0px)))`,
               }
         }
-        className={`fixed z-30 w-11 border border-[var(--border-strong)]/45 bg-[var(--bg-surface)]/95 backdrop-blur-md flex flex-col divide-y divide-[var(--border-subtle)] select-none ${
+        className={`fixed z-30 border border-[var(--border-subtle)]/75 bg-[var(--bg-surface)]/88 backdrop-blur-md flex flex-col divide-y divide-[var(--border-subtle)]/45 select-none transition-[opacity,width] ${
+          isSideDockCollapsed ? 'w-7 opacity-75 hover:opacity-100' : 'w-9 sm:w-10 opacity-95'
+        } ${
           dockDragState
             ? ''
             : sideDockEdge === 'left'
-            ? 'left-2.5 sm:left-4'
-            : 'right-2.5 sm:right-4'
+            ? 'left-0 sm:left-3 border-l-0 sm:border-l'
+            : 'right-0 sm:right-3 border-r-0 sm:border-r'
         }`}
         aria-label="Question Navigation Controls"
       >
-        {/* Drag Handle (drag vertically or across to switch edge) */}
+        {isSideDockCollapsed ? (
+          <button
+            type="button"
+            onClick={() => setIsSideDockCollapsed(false)}
+            aria-label="Expand question controls"
+            title="Show question controls"
+            className="w-full h-11 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+          >
+            {sideDockEdge === 'left' ? (
+              <ChevronRight className="w-4 h-4" strokeWidth={2} />
+            ) : (
+              <ChevronLeft className="w-4 h-4" strokeWidth={2} />
+            )}
+          </button>
+        ) : (
+          <>
+            {/* Compact Top Row: Drag handle + Collapse toggle */}
+            <div className="flex items-stretch h-7">
+              <div
+                role="button"
+                tabIndex={0}
+                aria-label="Drag to reposition controls"
+                title="Drag up/down or across to left/right side"
+                onPointerDown={handleDockDragPointerDown}
+                onPointerMove={handleDockDragPointerMove}
+                onPointerUp={handleDockDragPointerUp}
+                onPointerCancel={handleDockDragPointerUp}
+                className="flex-1 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing touch-none"
+              >
+                <GripHorizontal className="w-3.5 h-3.5" strokeWidth={2} />
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSideDockCollapsed(true)}
+                aria-label="Hide question controls"
+                title="Collapse controls"
+                className="w-4 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
+              >
+                {sideDockEdge === 'left' ? (
+                  <ChevronLeft className="w-3 h-3" strokeWidth={2.2} />
+                ) : (
+                  <ChevronRight className="w-3 h-3" strokeWidth={2.2} />
+                )}
+              </button>
+            </div>
+
+            {/* Previous Question */}
+            <button
+              type="button"
+              onClick={() => stepQuestion(-1)}
+              disabled={!canPrevQuestion}
+              aria-label="Previous question"
+              title="Previous question (K / ↑)"
+              className="w-full h-9 sm:h-10 flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+            >
+              <ChevronUp className="w-4 h-4" strokeWidth={2} />
+            </button>
+
+            {/* Next Question */}
+            <button
+              type="button"
+              onClick={() => stepQuestion(1)}
+              disabled={!canNextQuestion}
+              aria-label="Next question"
+              title="Next question (J / ↓)"
+              className="w-full h-9 sm:h-10 flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+            >
+              <ChevronDown className="w-4 h-4" strokeWidth={2} />
+            </button>
+
+            {/* Reveal Answer */}
+            <button
+              type="button"
+              onClick={toggleActiveQuestionReveal}
+              aria-pressed={isActiveAnswerRevealed}
+              aria-label={isActiveAnswerRevealed ? 'Hide revealed answer' : 'Reveal answer'}
+              title={
+                isActiveAnswerRevealed
+                  ? 'Hide revealed answer in question box (R)'
+                  : 'Reveal answer in question box (R)'
+              }
+              className={`w-full h-9 sm:h-10 flex items-center justify-center transition-colors cursor-pointer ${
+                isActiveAnswerRevealed
+                  ? 'bg-[var(--success)] text-[var(--accent-fg)]'
+                  : 'text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
+              }`}
+            >
+              {isActiveAnswerRevealed ? (
+                <EyeOff className="w-4 h-4" strokeWidth={2} />
+              ) : (
+                <Eye className="w-4 h-4" strokeWidth={2} />
+              )}
+            </button>
+
+            {/* Bookmark Active Question */}
+            <button
+              type="button"
+              onClick={toggleActiveQuestionBookmark}
+              aria-pressed={isActiveBookmarked}
+              aria-label={isActiveBookmarked ? 'Remove bookmark' : 'Bookmark question'}
+              title={isActiveBookmarked ? 'Remove bookmark (B)' : 'Bookmark question (B)'}
+              className={`w-full h-9 sm:h-10 flex items-center justify-center transition-colors cursor-pointer ${
+                isActiveBookmarked
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
+              }`}
+            >
+              <Bookmark
+                className={`w-3.5 h-3.5 ${isActiveBookmarked ? 'fill-current' : ''}`}
+                strokeWidth={2}
+              />
+            </button>
+
+            {/* Jump to Explanation / Back to Question */}
+            <button
+              type="button"
+              onClick={toggleQuestionExplanation}
+              disabled={allNavItems.length === 0 && !activeExplanationKey}
+              aria-pressed={Boolean(activeExplanationKey)}
+              aria-label={
+                activeExplanationKey ? 'Back to question' : 'Jump to explanation'
+              }
+              title={
+                activeExplanationKey
+                  ? 'Back to question (E)'
+                  : 'Jump to explanation (E)'
+              }
+              className={`w-full h-9 sm:h-10 flex items-center justify-center transition-colors disabled:opacity-35 disabled:pointer-events-none cursor-pointer ${
+                activeExplanationKey
+                  ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                  : 'text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
+              }`}
+            >
+              {activeExplanationKey ? (
+                <span className="inline-flex items-center gap-0.5 text-[10px] font-mono-tabular font-bold leading-none">
+                  <CornerUpLeft className="w-2.5 h-2.5 shrink-0" strokeWidth={2.25} />
+                  <span>Q</span>
+                </span>
+              ) : (
+                <span className="text-[10px] font-mono-tabular font-semibold leading-none">
+                  Exp
+                </span>
+              )}
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* BOTTOM-DOCKED SECTION SELECTOR BAR (flush edge-to-edge on mobile, flat borderless controls) */}
+      <div
+        className={`fixed bottom-[calc(2.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(3.125rem+env(safe-area-inset-bottom,0px))] left-0 right-0 sm:left-4 sm:right-4 z-30 pointer-events-none transition-[transform,opacity] duration-200 ease-out ${
+          showFloatingToolbar ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
+        }`}
+        aria-hidden={!showFloatingToolbar}
+      >
         <div
-          role="button"
-          tabIndex={0}
-          aria-label="Drag to reposition controls"
-          title="Drag to move up/down or across to left/right side"
-          onPointerDown={handleDockDragPointerDown}
-          onPointerMove={handleDockDragPointerMove}
-          onPointerUp={handleDockDragPointerUp}
-          onPointerCancel={handleDockDragPointerUp}
-          className="w-full h-9 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing touch-none"
+          className={`mx-auto max-w-5xl border-t sm:border border-b-0 border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/96 backdrop-blur-md ${
+            showFloatingToolbar ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
         >
-          <GripHorizontal className="w-4 h-4" strokeWidth={2} />
+          {/* Active PDF Region Selection Banner (when calibrating TOC / Title / Key / Answer / Explanation) */}
+          {selectionRole && (
+            <div className="px-3 py-2 border-b border-[var(--accent)] bg-[var(--accent-soft)] flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--accent)] leading-snug">
+                Drag on a PDF page to mark{' '}
+                {selectionRole === 'toc'
+                  ? 'Table of Contents'
+                  : selectionRole === 'title'
+                  ? 'a Section Title'
+                  : selectionRole === 'answerKey'
+                  ? 'an Answer Key Table'
+                  : selectionRole === 'correctAnswer'
+                  ? 'a Correct Answer Indicator'
+                  : 'where Explanations start'}
+                .
+              </span>
+              <button
+                type="button"
+                onClick={() => handleStartSelectRole(null)}
+                className="h-8 px-2.5 border border-[var(--accent)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--accent)] flex items-center gap-1 shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Cancel</span>
+              </button>
+            </div>
+          )}
+
+          {/* Contextual Annotation Tools Bar (only shown when enabled in Settings and in PDF mode) */}
+          {settings.showAnnotationTools && readMode === 'pdf' && (
+            <div className="h-10 px-2 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setTool('pan')}
+                  aria-pressed={tool === 'pan'}
+                  aria-label="Scroll and select questions"
+                  title="Scroll & select questions (1)"
+                  className={`w-9 h-8 flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
+                    tool === 'pan'
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-transparent text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
+                  }`}
+                >
+                  <Hand className="w-3.5 h-3.5" strokeWidth={2} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTool('pen')}
+                  aria-pressed={tool === 'pen'}
+                  aria-label={stylusDetected ? 'Stylus connected — Freehand pen' : 'Freehand pen'}
+                  title="Freehand pen (2)"
+                  className={`w-9 h-8 flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
+                    tool === 'pen'
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-transparent text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
+                  }`}
+                >
+                  {stylusDetected ? (
+                    <Pencil className="w-3.5 h-3.5" strokeWidth={2} />
+                  ) : (
+                    <PenTool className="w-3.5 h-3.5" strokeWidth={2} />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTool('highlighter')}
+                  aria-pressed={tool === 'highlighter'}
+                  aria-label="Highlighter"
+                  title="Highlighter (3)"
+                  className={`w-9 h-8 flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
+                    tool === 'highlighter'
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-transparent text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
+                  }`}
+                >
+                  <Highlighter className="w-3.5 h-3.5" strokeWidth={2} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTool('eraser')}
+                  aria-pressed={tool === 'eraser'}
+                  aria-label="Stroke eraser"
+                  title="Stroke eraser (4)"
+                  className={`w-9 h-8 flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
+                    tool === 'eraser'
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-transparent text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
+                  }`}
+                >
+                  <Eraser className="w-3.5 h-3.5" strokeWidth={2} />
+                </button>
+              </div>
+
+              {(tool === 'pen' || tool === 'highlighter') && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {(tool === 'pen' ? PEN_COLORS : HIGHLIGHTER_COLORS).map((c) => {
+                    const selected = (tool === 'pen' ? penColor : highlighterColor) === c;
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() =>
+                          tool === 'pen' ? setPenColor(c) : setHighlighterColor(c)
+                        }
+                        aria-label={`Select color ${c}`}
+                        className={`w-5 h-5 border cursor-pointer transition-transform ${
+                          selected
+                            ? 'border-2 border-[var(--accent)] scale-110'
+                            : 'border-[var(--border-strong)]/70'
+                        }`}
+                        style={{ backgroundColor: c }}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+
+              {currentPageStrokeCount > 0 && (
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleUndoPageStroke}
+                    title={`Undo last stroke on page ${currentPage}`}
+                    aria-label="Undo last stroke"
+                    className="w-8 h-8 flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" strokeWidth={2} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearPageStrokes}
+                    title={`Clear all annotations on page ${currentPage}`}
+                    aria-label="Clear page annotations"
+                    className="w-8 h-8 flex items-center justify-center text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={2} />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Main Section Selector Row (borderless flat controls separated by crisp hairlines) */}
+          <div className="h-11 px-1 flex items-center justify-between gap-0.5">
+            {/* Custom Chapter / Section Picker Trigger */}
+            <button
+              type="button"
+              onClick={() =>
+                setBottomSheetMode((prev) => (prev === 'sections' ? null : 'sections'))
+              }
+              aria-haspopup="dialog"
+              aria-expanded={bottomSheetMode === 'sections'}
+              aria-label={`Current chapter: ${activeSectionDisplayTitle}. Tap to switch chapters.`}
+              className={`flex-1 min-w-0 h-9 px-2.5 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                bottomSheetMode === 'sections'
+                  ? 'bg-[var(--accent-soft)]'
+                  : 'hover:bg-[var(--bg-surface-hover)]'
+              }`}
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[9.5px] font-mono-tabular font-semibold uppercase tracking-wider text-[var(--text-muted)] leading-none flex items-center gap-1.5 truncate">
+                  {isShuffled && navItems.length > 0 ? (
+                    <span className="text-[var(--accent)]">
+                      Shuffle {activeNavIndex >= 0 ? activeNavIndex + 1 : 0}/{navItems.length}
+                    </span>
+                  ) : (
+                    <>
+                      <span className="text-[var(--accent)]">
+                        Ch.{Math.max(1, activeSectionIdx + 1)}
+                      </span>
+                      <span>·</span>
+                      <span>
+                        p.{currentPage}/{pageSizes.length || docRecord.pageCount}
+                      </span>
+                    </>
+                  )}
+                </div>
+                <div className="text-xs font-medium text-[var(--text-primary)] leading-tight truncate mt-0.5">
+                  {activeSectionObj
+                    ? activeSectionObj.title
+                        .replace(/^\d{1,3}\s*(?:[.):\-–—]\s*|\s+)/, '')
+                        .replace(/^\d{1,3}\.(?=[A-Za-z])/, '')
+                        .trim() || activeSectionObj.title
+                    : 'Chapters'}
+                </div>
+              </div>
+              <ChevronUp
+                className={`w-3.5 h-3.5 shrink-0 text-[var(--text-muted)] transition-transform ${
+                  bottomSheetMode === 'sections' ? 'rotate-180 text-[var(--accent)]' : ''
+                }`}
+                strokeWidth={2.2}
+              />
+            </button>
+
+            <span className="w-px h-5 bg-[var(--border-subtle)]/65 shrink-0" aria-hidden="true" />
+
+            {/* Primary Ghost Controls: Reader Mode (T), Quick Display Sheet, Merged Answer Key Icon */}
+            <div className="flex items-center shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSettings({ readMode: readMode === 'reader' ? 'pdf' : 'reader' })
+                }
+                aria-pressed={readMode === 'reader'}
+                aria-label={readMode === 'reader' ? 'Switch to PDF view' : 'Switch to Readable Text view'}
+                title={
+                  readMode === 'reader'
+                    ? 'Reader Mode ON — tap for original PDF'
+                    : 'Readable Text Mode (enlarged questions)'
+                }
+                className={`w-9 h-9 flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                  readMode === 'reader'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
+                }`}
+              >
+                <Type className="w-4 h-4" strokeWidth={2.1} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setBottomSheetMode((prev) => (prev === 'display' ? null : 'display'))
+                }
+                aria-haspopup="dialog"
+                aria-expanded={bottomSheetMode === 'display'}
+                aria-label="Reading and display options"
+                title="Crop, side-margin trim, page theme, spoiler mask & shuffle"
+                className={`w-9 h-9 flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                  bottomSheetMode === 'display'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
+                }`}
+              >
+                <SlidersHorizontal className="w-4 h-4" strokeWidth={2} />
+              </button>
+
+              {/* Merged Answer Key Icon Button */}
+              <button
+                type="button"
+                onClick={() => setIsRightOpen((v) => !v)}
+                aria-expanded={isRightOpen}
+                aria-label={isRightOpen ? 'Hide Answer Key' : 'Show Answer Key'}
+                title={
+                  isRightOpen
+                    ? 'Hide Answer Key (H)'
+                    : activeQNo
+                    ? `Show Answer Key · Q${activeQNo} (H)`
+                    : 'Show Answer Key (H)'
+                }
+                className={`h-9 min-w-[36px] px-2 flex items-center justify-center gap-1 transition-colors cursor-pointer shrink-0 ${
+                  isRightOpen
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)]'
+                }`}
+              >
+                <KeyRound className="w-4 h-4 shrink-0" strokeWidth={2} />
+                {activeQNo && (
+                  <span className="text-[10.5px] font-mono-tabular font-semibold leading-none max-w-[38px] truncate">
+                    Q{activeQNo}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
         </div>
-
-        {/* Jump to Explanation / Back to Question */}
-        <button
-          type="button"
-          onClick={toggleQuestionExplanation}
-          disabled={allNavItems.length === 0 && !activeExplanationKey}
-          aria-pressed={Boolean(activeExplanationKey)}
-          aria-label={
-            activeExplanationKey ? 'Back to question' : 'Jump to explanation'
-          }
-          title={
-            activeExplanationKey
-              ? 'Back to question (E)'
-              : 'Jump to explanation (E)'
-          }
-          className={`w-full h-11 flex items-center justify-center transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer ${
-            activeExplanationKey
-              ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-              : 'text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
-          }`}
-        >
-          {activeExplanationKey ? (
-            <span className="inline-flex items-center gap-0.5 text-[11px] font-mono-tabular font-bold leading-none">
-              <CornerUpLeft className="w-3 h-3 shrink-0" strokeWidth={2.25} />
-              <span>Q</span>
-            </span>
-          ) : (
-            <span className="text-[11px] font-mono-tabular font-semibold leading-none">
-              Exp
-            </span>
-          )}
-        </button>
-
-        {/* Previous Question Arrow */}
-        <button
-          type="button"
-          onClick={() => stepQuestion(-1)}
-          disabled={!canPrevQuestion}
-          aria-label="Previous question"
-          title="Previous question (K / ↑)"
-          className="w-full h-11 flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
-        >
-          <ChevronUp className="w-5 h-5" strokeWidth={2} />
-        </button>
-
-        {/* Next Question Arrow */}
-        <button
-          type="button"
-          onClick={() => stepQuestion(1)}
-          disabled={!canNextQuestion}
-          aria-label="Next question"
-          title="Next question (J / ↓)"
-          className="w-full h-11 flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
-        >
-          <ChevronDown className="w-5 h-5" strokeWidth={2} />
-        </button>
-
-        {/* Reveal Answer (transforms active question number box into Answer Key) */}
-        <button
-          type="button"
-          onClick={toggleActiveQuestionReveal}
-          aria-pressed={isActiveAnswerRevealed}
-          aria-label={isActiveAnswerRevealed ? 'Hide revealed answer' : 'Reveal answer'}
-          title={
-            isActiveAnswerRevealed
-              ? 'Hide revealed answer in question box (R)'
-              : 'Reveal answer in question box (R)'
-          }
-          className={`w-full h-11 flex items-center justify-center transition-colors cursor-pointer ${
-            isActiveAnswerRevealed
-              ? 'bg-[var(--success)] text-[var(--accent-fg)]'
-              : 'text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
-          }`}
-        >
-          {isActiveAnswerRevealed ? (
-            <EyeOff className="w-4 h-4" strokeWidth={2} />
-          ) : (
-            <Eye className="w-4 h-4" strokeWidth={2} />
-          )}
-        </button>
-
-        {/* Bookmark Active Question */}
-        <button
-          type="button"
-          onClick={toggleActiveQuestionBookmark}
-          aria-pressed={isActiveBookmarked}
-          aria-label={isActiveBookmarked ? 'Remove bookmark' : 'Bookmark question'}
-          title={isActiveBookmarked ? 'Remove bookmark (B)' : 'Bookmark question (B)'}
-          className={`w-full h-11 flex items-center justify-center transition-colors cursor-pointer ${
-            isActiveBookmarked
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-              : 'text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
-          }`}
-        >
-          <Bookmark
-            className={`w-4 h-4 ${isActiveBookmarked ? 'fill-current' : ''}`}
-            strokeWidth={2}
-          />
-        </button>
-
-        {/* Shuffle All Questions (No-Repeat Retention Mode) */}
-        <button
-          type="button"
-          onClick={handleToggleShuffle}
-          disabled={documentQuestionItems.length === 0}
-          aria-pressed={isShuffled}
-          aria-label={isShuffled ? 'Exit shuffle mode' : 'Shuffle all questions'}
-          title={
-            isShuffled
-              ? 'Shuffle ON (no repeats) — tap to restore order (S)'
-              : 'Shuffle all questions without repeats (S)'
-          }
-          className={`w-full h-11 flex items-center justify-center transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer ${
-            isShuffled
-              ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-              : 'text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
-          }`}
-        >
-          <Shuffle className="w-4 h-4" strokeWidth={2} />
-        </button>
       </div>
 
-      {/* FLOATING BOTTOM KEY BAR */}
-      <div className="fixed bottom-[calc(0.625rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-30 pointer-events-none max-w-[calc(100%-1.5rem)]">
-        <button
-          type="button"
-          onClick={() => setIsRightOpen((v) => !v)}
-          aria-expanded={isRightOpen}
-          aria-label={isRightOpen ? 'Hide Answer Key' : 'Show Answer Key'}
-          title={isRightOpen ? 'Hide Answer Key (H)' : 'Show Answer Key (H)'}
-          className={`pointer-events-auto h-11 px-4 border border-[var(--border-strong)]/45 backdrop-blur-md text-xs flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${
-            isRightOpen
-              ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)]'
-              : 'bg-[var(--bg-surface)]/95 text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
-          }`}
-        >
-          <span
-            className={`font-mono-tabular text-[11px] ${
-              isRightOpen ? 'opacity-90' : 'text-[var(--text-secondary)]'
-            }`}
-          >
-            {isShuffled && navItems.length > 0
-              ? `${activeNavIndex >= 0 ? activeNavIndex + 1 : 0}/${navItems.length}`
-              : `p.${currentPage}/${pageSizes.length || docRecord.pageCount}`}
-          </span>
-          <span
-            aria-hidden="true"
-            className={isRightOpen ? 'opacity-70' : 'text-[var(--border-strong)]'}
-          >
-            ·
-          </span>
-          <span className="font-display font-semibold">
-            {activeQNo ? `Answer Key · Q${activeQNo}` : 'Answer Key'}
-          </span>
-          {isRightOpen ? (
-            <ChevronDown className="w-4 h-4 shrink-0" strokeWidth={2} />
-          ) : (
-            <ChevronUp className="w-4 h-4 shrink-0" strokeWidth={2} />
-          )}
-        </button>
-      </div>
+      {/* Custom Searchable Chapter Picker & Quick Reading/Display Sheet */}
+      <SectionPickerSheet
+        isOpen={bottomSheetMode !== null}
+        mode={bottomSheetMode ?? 'sections'}
+        sections={sections}
+        activeSectionId={activeSectionId}
+        currentPage={currentPage}
+        totalPages={pageSizes.length || docRecord.pageCount}
+        readMode={readMode}
+        readerFontSize={readerFontSize}
+        applyThemeToDocument={settings.applyThemeToDocument}
+        cropHeaderFooter={settings.cropHeaderFooter}
+        cropSideMargins={cropSideMargins}
+        spoilerMask={settings.spoilerMask}
+        autoFollowSection={autoFollow}
+        dimMediaInDarkMode={Boolean(settings.dimMediaInDarkMode)}
+        isShuffled={isShuffled}
+        canShuffle={documentQuestionItems.length > 0}
+        onClose={() => setBottomSheetMode(null)}
+        onSelectSection={(secId) => handleSelectSection(secId, true)}
+        onChangeReadMode={(mode) => onUpdateSettings({ readMode: mode })}
+        onChangeReaderFontSize={(size) => onUpdateSettings({ readerFontSize: size })}
+        onToggleThemeDoc={() =>
+          onUpdateSettings({ applyThemeToDocument: !settings.applyThemeToDocument })
+        }
+        onToggleCrop={() =>
+          onUpdateSettings({ cropHeaderFooter: !settings.cropHeaderFooter })
+        }
+        onToggleCropSideMargins={() =>
+          onUpdateSettings({ cropSideMargins: !cropSideMargins })
+        }
+        onToggleSpoilerMask={() =>
+          onUpdateSettings({ spoilerMask: !settings.spoilerMask })
+        }
+        onToggleAutoFollow={() => setAutoFollow((v) => !v)}
+        onToggleDimMedia={() =>
+          onUpdateSettings({ dimMediaInDarkMode: !settings.dimMediaInDarkMode })
+        }
+        onToggleShuffle={handleToggleShuffle}
+      />
     </div>
   );
 };

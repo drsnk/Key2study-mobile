@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bookmark } from 'lucide-react';
 import { PdfDocumentProxy, PdfRenderTask } from '../lib/pdfjs';
 import { suppressRasterWatermarksOnCanvas } from '../lib/watermarkRemover';
+import { detectPageHorizontalBounds, HorizontalBounds } from '../lib/textReflow';
 import {
   AnnotationStroke,
   AnnotationTool,
@@ -37,6 +38,7 @@ interface PdfPageCanvasProps {
   stylusDetected?: boolean;
   suppressRasterWatermarks?: boolean;
   cropHeaderFooter?: boolean;
+  cropSideMargins?: boolean;
   cropTopFrac?: number;
   cropBottomFrac?: number;
   isFirstPage?: boolean;
@@ -152,6 +154,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
     stylusDetected = false,
     suppressRasterWatermarks = false,
     cropHeaderFooter = false,
+    cropSideMargins = true,
     cropTopFrac = 0,
     cropBottomFrac = 0,
     isFirstPage = false,
@@ -173,6 +176,23 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
     const penTouchActionTimerRef = useRef<number | null>(null);
     const strokesRef = useRef<AnnotationStroke[]>(strokes);
     strokesRef.current = strokes;
+
+    // Auto-detected blank left/right PDF margin fractions so text fills phone width sharply
+    const [sideBounds, setSideBounds] = useState<HorizontalBounds>({ leftFrac: 0, rightFrac: 0 });
+    const detectedSideBoundsRef = useRef<boolean>(false);
+
+    useEffect(() => {
+      detectedSideBoundsRef.current = false;
+      setSideBounds({ leftFrac: 0, rightFrac: 0 });
+    }, [pdfDoc, pageNumber]);
+
+    const effectiveSideActive = cropHeaderFooter && cropSideMargins;
+    const visibleXFrac = effectiveSideActive
+      ? Math.max(0.72, 1 - sideBounds.leftFrac - sideBounds.rightFrac)
+      : 1;
+    const innerWidth = Math.max(1, Math.floor(width / visibleXFrac));
+    const innerHeight = Math.max(1, Math.floor(height / visibleXFrac));
+    const renderScale = scale / visibleXFrac;
 
     // Temporary drag rectangle while user selects a PDF section role (Contents, Title, Answer Key, Explanation)
     const [dragRect, setDragRect] = useState<{
@@ -234,9 +254,31 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
           const baseViewport = page.getViewport({ scale: 1.0 });
           onPageDimensions?.(pageNumber, baseViewport.width, baseViewport.height);
 
-          // Cap DPR at 2 to stay safely within iPadOS Safari canvas RAM limits
+          let activeBounds = sideBounds;
+          if (cropHeaderFooter && cropSideMargins && !detectedSideBoundsRef.current) {
+            detectedSideBoundsRef.current = true;
+            const detected = await detectPageHorizontalBounds(
+              page,
+              baseViewport.width,
+              baseViewport.height,
+              cropTopFrac,
+              cropBottomFrac
+            );
+            if (!cancelled) {
+              activeBounds = detected;
+              setSideBounds(detected);
+            }
+          }
+
+          const localSideActive = cropHeaderFooter && cropSideMargins;
+          const localVisibleXFrac = localSideActive
+            ? Math.max(0.72, 1 - activeBounds.leftFrac - activeBounds.rightFrac)
+            : 1;
+          const targetRenderScale = scale / localVisibleXFrac;
+
+          // Cap DPR at 2 to stay safely within mobile canvas RAM limits
           const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const viewport = page.getViewport({ scale });
+          const viewport = page.getViewport({ scale: targetRenderScale });
           const targetW = Math.max(1, Math.floor(viewport.width * dpr));
           const targetH = Math.max(1, Math.floor(viewport.height * dpr));
 
@@ -273,7 +315,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
             if (liveCtx) {
               liveCtx.drawImage(offscreen, 0, 0);
             }
-            lastRenderedScaleRef.current = scale;
+            lastRenderedScaleRef.current = targetRenderScale;
           }
 
           if (renderTaskRef.current === task) {
@@ -296,7 +338,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
 
       // If this page already has a sharp frame and only zoom changed, coalesce rapid pinch frames
       const isZoomRescale =
-        lastRenderedScaleRef.current > 0 && lastRenderedScaleRef.current !== scale;
+        lastRenderedScaleRef.current > 0 && lastRenderedScaleRef.current !== renderScale;
       if (isZoomRescale) {
         timerId = window.setTimeout(render, 70);
       } else {
@@ -317,7 +359,19 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
           renderTaskRef.current = null;
         }
       };
-    }, [pdfDoc, pageNumber, scale, shouldRender, suppressRasterWatermarks]);
+    }, [
+      pdfDoc,
+      pageNumber,
+      scale,
+      renderScale,
+      shouldRender,
+      suppressRasterWatermarks,
+      cropHeaderFooter,
+      cropSideMargins,
+      cropTopFrac,
+      cropBottomFrac,
+      sideBounds,
+    ]);
 
     // Redraw annotation strokes whenever strokes or dimensions change
     const redrawInk = useCallback(
@@ -325,8 +379,8 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
         const canvas = inkCanvasRef.current;
         if (!canvas || !shouldRender) return;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const targetW = Math.max(1, Math.floor(width * dpr));
-        const targetH = Math.max(1, Math.floor(height * dpr));
+        const targetW = Math.max(1, Math.floor(innerWidth * dpr));
+        const targetH = Math.max(1, Math.floor(innerHeight * dpr));
         if (canvas.width !== targetW || canvas.height !== targetH) {
           canvas.width = targetW;
           canvas.height = targetH;
@@ -336,10 +390,10 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
         ctx.save();
         ctx.scale(dpr, dpr);
         const list = extraStroke ? [...strokesRef.current, extraStroke] : strokesRef.current;
-        drawStrokesOnContext(ctx, list, width, height, scale);
+        drawStrokesOnContext(ctx, list, innerWidth, innerHeight, renderScale);
         ctx.restore();
       },
-      [shouldRender, width, height, scale]
+      [shouldRender, innerWidth, innerHeight, renderScale]
     );
 
     useEffect(() => {
@@ -600,8 +654,9 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
     const topFrac = cropHeaderFooter ? Math.max(0, Math.min(0.25, cropTopFrac)) : 0;
     const bottomFrac = cropHeaderFooter ? Math.max(0, Math.min(0.25, cropBottomFrac)) : 0;
     const visibleFrac = Math.max(0.5, 1 - topFrac - bottomFrac);
-    const croppedHeightPx = Math.max(1, Math.floor(height * visibleFrac));
-    const topCropPx = Math.round(topFrac * height);
+    const croppedHeightPx = Math.max(1, Math.floor(innerHeight * visibleFrac));
+    const topCropPx = Math.round(topFrac * innerHeight);
+    const leftCropPx = effectiveSideActive ? Math.round(sideBounds.leftFrac * innerWidth) : 0;
 
     return (
       <div
@@ -620,12 +675,14 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
         }}
       >
         {shouldRender ? (
+          <>
           <div
             className="relative"
             style={{
-              width: `${Math.floor(width)}px`,
-              height: `${Math.floor(height)}px`,
+              width: `${innerWidth}px`,
+              height: `${innerHeight}px`,
               marginTop: cropHeaderFooter ? `-${topCropPx}px` : undefined,
+              marginLeft: leftCropPx > 0 ? `-${leftCropPx}px` : undefined,
             }}
           >
             {/* Rendered PDF Page Canvas */}
@@ -656,82 +713,26 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
               }`}
             />
 
-            {/* Interactive Question Boundary Hitboxes & Highlight Flashes */}
+            {/* Question Highlight Flashes */}
             {questionsOnPage.map((q) => {
               const qKey = `${pageNumber}:${q.qNo}`;
-              const bookmarkSecId = q.linkedAnswerSectionId ?? q.sectionId ?? '';
-              const compositeKey = `${bookmarkSecId}:${q.numericNo}`;
-              const isBookmarked =
-                Boolean(bookmarkSecId && bookmarkedKeys?.has(compositeKey));
-              const isInlineRevealed = Boolean(revealedInlineKeys?.has(compositeKey));
               const isFlashing =
                 flashHighlight?.page === pageNumber &&
                 flashHighlight.qNo === q.qNo &&
                 (flashHighlight.kind ?? 'question') === 'question';
-              const isActive = activeQuestionKey === qKey;
-              const rawTopPx = Math.max(0, q.yNorm * height);
-              const tagTopPx = cropHeaderFooter
-                ? Math.max(topCropPx + 2, Math.min(topCropPx + croppedHeightPx - 30, rawTopPx))
-                : rawTopPx;
-              const heightPx = Math.max(36, q.heightNorm * height);
+              if (!isFlashing) return null;
+              const rawTopPx = Math.max(0, q.yNorm * innerHeight);
+              const heightPx = Math.max(36, q.heightNorm * innerHeight);
 
               return (
-                <React.Fragment key={qKey}>
-                  {/* Flashing crisp highlight border around question block */}
-                  {isFlashing && (
-                    <div
-                      key={`flash-q-${flashHighlight.nonce}`}
-                      className="absolute left-2 right-2 z-20 pointer-events-none border-2 border-[var(--highlight-border)] bg-[var(--highlight-flash)] animate-question-flash"
-                      style={{
-                        top: `${rawTopPx}px`,
-                        height: `${Math.max(24, Math.min(height - rawTopPx - 4, heightPx))}px`,
-                      }}
-                    />
-                  )}
-
-                  {/* Clickable left-margin question tag (transforms into revealed answer when toggled) */}
-                  {tool === 'pan' && !selectionRole && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (isInlineRevealed && onSelectRevealedAnswer) {
-                          onSelectRevealedAnswer(q);
-                        } else {
-                          onSelectQuestion(q);
-                        }
-                      }}
-                      title={
-                        isInlineRevealed
-                          ? q.linkedAnswer
-                            ? `Q.${q.qNo}: ${q.linkedAnswer} · Tap for explanation`
-                            : `Q.${q.qNo} · Tap for explanation`
-                          : isBookmarked
-                          ? `Bookmarked · Select Q.${q.qNo}`
-                          : `Select Q.${q.qNo}`
-                      }
-                      style={{ top: `${tagTopPx}px` }}
-                      className={`absolute left-0 z-20 min-w-[38px] min-h-[34px] sm:min-w-[34px] sm:min-h-[28px] px-1.5 py-0.5 text-[11px] font-mono-tabular font-semibold border transition-colors cursor-pointer inline-flex items-center justify-center gap-0.5 ${
-                        isInlineRevealed
-                          ? `bg-[var(--success)] text-[var(--accent-fg)] border-[var(--success)] ${
-                              isActive ? 'outline-2 outline-[var(--accent)] -outline-offset-2' : ''
-                            }`
-                          : isActive
-                          ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)]'
-                          : isBookmarked
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]'
-                          : 'bg-[var(--bg-canvas)] text-[var(--text-primary)] border-[var(--border-strong)]/75 hover:border-[var(--accent)] hover:text-[var(--accent)]'
-                      }`}
-                    >
-                      {isBookmarked && (
-                        <Bookmark className="w-2.5 h-2.5 fill-current shrink-0" aria-hidden="true" />
-                      )}
-                      <span className="max-w-[96px] truncate">
-                        {isInlineRevealed ? q.linkedAnswer || '—' : `Q${q.qNo}`}
-                      </span>
-                    </button>
-                  )}
-                </React.Fragment>
+                <div
+                  key={`flash-q-${qKey}-${flashHighlight.nonce}`}
+                  className="absolute left-2 right-2 z-20 pointer-events-none border-2 border-[var(--highlight-border)] bg-[var(--highlight-flash)] animate-question-flash"
+                  style={{
+                    top: `${rawTopPx}px`,
+                    height: `${Math.max(24, Math.min(innerHeight - rawTopPx - 4, heightPx))}px`,
+                  }}
+                />
               );
             })}
 
@@ -744,8 +745,8 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
                 flashHighlight.kind === 'explanation';
               if (!isFlashing) return null;
 
-              const topPx = Math.max(0, exp.yNorm * height);
-              const heightPx = Math.max(40, exp.heightNorm * height);
+              const topPx = Math.max(0, exp.yNorm * innerHeight);
+              const heightPx = Math.max(40, exp.heightNorm * innerHeight);
 
               return (
                 <div
@@ -753,7 +754,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
                   className="absolute left-2 right-2 z-20 pointer-events-none border-2 border-[var(--highlight-border)] bg-[var(--highlight-flash)] animate-question-flash"
                   style={{
                     top: `${topPx}px`,
-                    height: `${Math.max(24, Math.min(height - topPx - 4, heightPx))}px`,
+                    height: `${Math.max(24, Math.min(innerHeight - topPx - 4, heightPx))}px`,
                   }}
                 />
               );
@@ -824,6 +825,65 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
               </div>
             )}
           </div>
+
+          {/* Clickable left-edge compact question badges (stay pinned to visible left edge even when side margins are cropped) */}
+          {tool === 'pan' &&
+            !selectionRole &&
+            questionsOnPage.map((q) => {
+              const qKey = `${pageNumber}:${q.qNo}`;
+              const bookmarkSecId = q.linkedAnswerSectionId ?? q.sectionId ?? '';
+              const compositeKey = `${bookmarkSecId}:${q.numericNo}`;
+              const isBookmarked =
+                Boolean(bookmarkSecId && bookmarkedKeys?.has(compositeKey));
+              const isInlineRevealed = Boolean(revealedInlineKeys?.has(compositeKey));
+              const isActive = activeQuestionKey === qKey;
+              const rawTopPx = q.yNorm * innerHeight - (cropHeaderFooter ? topCropPx : 0);
+              const badgeTopPx = Math.max(2, Math.min(croppedHeightPx - 24, rawTopPx));
+
+              return (
+                <button
+                  key={`badge-${qKey}`}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isInlineRevealed && onSelectRevealedAnswer) {
+                      onSelectRevealedAnswer(q);
+                    } else {
+                      onSelectQuestion(q);
+                    }
+                  }}
+                  title={
+                    isInlineRevealed
+                      ? q.linkedAnswer
+                        ? `Q.${q.qNo}: ${q.linkedAnswer} · Tap for explanation`
+                        : `Q.${q.qNo} · Tap for explanation`
+                      : isBookmarked
+                      ? `Bookmarked · Select Q.${q.qNo}`
+                      : `Select Q.${q.qNo}`
+                  }
+                  style={{ top: `${badgeTopPx}px` }}
+                  className={`absolute left-0.5 z-20 min-w-[26px] h-[22px] sm:min-w-[30px] sm:h-[24px] px-1 text-[9.5px] sm:text-[10.5px] font-mono-tabular font-semibold leading-none tracking-tight border transition-colors cursor-pointer inline-flex items-center justify-center gap-0.5 after:content-[''] after:absolute after:-inset-2 ${
+                    isInlineRevealed
+                      ? `bg-[var(--success)] text-[var(--accent-fg)] border-[var(--success)] ${
+                          isActive ? 'outline-2 outline-[var(--accent)] -outline-offset-2' : ''
+                        }`
+                      : isActive
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)]'
+                      : isBookmarked
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]'
+                      : 'bg-[var(--bg-canvas)]/95 text-[var(--text-primary)] border-[var(--border-strong)]/60 hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                  }`}
+                >
+                  {isBookmarked && (
+                    <Bookmark className="w-2 h-2 fill-current shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="max-w-[72px] truncate">
+                    {isInlineRevealed ? q.linkedAnswer || '—' : `Q${q.qNo}`}
+                  </span>
+                </button>
+              );
+            })}
+          </>
         ) : (
           /* Off-screen lightweight placeholder while canvas is destroyed to conserve iPadOS RAM */
           <div className="w-full h-full flex items-center justify-center bg-[var(--bg-surface)] text-xs font-mono-tabular text-[var(--text-muted)]">

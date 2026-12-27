@@ -175,7 +175,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         aria-hidden="true"
       />
 
-      <div className="max-w-6xl mx-auto px-3.5 sm:px-5 pt-[calc(4rem+env(safe-area-inset-top,0px))] pb-[calc(2rem+env(safe-area-inset-bottom,0px))] space-y-3.5">
+      <div className="max-w-6xl mx-auto px-3.5 sm:px-5 pt-[calc(0.875rem+env(safe-area-inset-top,0px))] pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] space-y-3.5">
         {/* Compact Utility Header */}
         <div className="pb-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
           <h1 className="font-display text-sm font-semibold tracking-tight text-[var(--text-primary)]">
@@ -272,6 +272,118 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {settings.applyThemeToDocument ? 'ON' : 'OFF'}
                   </button>
                 </div>
+
+                {/* Invert Diagrams in Dark Mode (Reader & Quiz Mode) */}
+                <div className="px-3 py-2.5 sm:py-2 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[var(--text-primary)]">
+                      Invert Diagrams in Dark Mode
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                      Softly inverts bright white tables &amp; audiograms in Reader and Quiz Mode.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(settings.dimMediaInDarkMode)}
+                    onClick={() =>
+                      onUpdateSettings({ dimMediaInDarkMode: !settings.dimMediaInDarkMode })
+                    }
+                    className={`h-10 sm:h-8 min-w-[60px] sm:min-w-[58px] px-2.5 border text-[11px] font-mono-tabular font-semibold transition-colors cursor-pointer shrink-0 ${
+                      settings.dimMediaInDarkMode
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)]'
+                        : 'bg-[var(--bg-canvas)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    {settings.dimMediaInDarkMode ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
+                {/* Haptic Feedback */}
+                <div className="px-3 py-2.5 sm:py-2 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[var(--text-primary)]">
+                      Haptic Feedback
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                      Subtle vibration when grading answers on Android.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.hapticsEnabled ?? true}
+                    onClick={() =>
+                      onUpdateSettings({ hapticsEnabled: !(settings.hapticsEnabled ?? true) })
+                    }
+                    className={`h-10 sm:h-8 min-w-[60px] sm:min-w-[58px] px-2.5 border text-[11px] font-mono-tabular font-semibold transition-colors cursor-pointer shrink-0 ${
+                      settings.hapticsEnabled ?? true
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)]'
+                        : 'bg-[var(--bg-canvas)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    {(settings.hapticsEnabled ?? true) ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
+                {/* Keep Screen Awake (Wake Lock) */}
+                <div className="px-3 py-2.5 sm:py-2 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[var(--text-primary)]">
+                      Keep Screen Awake
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                      Prevents the screen from dimming or locking while studying or quizzing.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(settings.keepScreenAwake)}
+                    onClick={() =>
+                      onUpdateSettings({ keepScreenAwake: !settings.keepScreenAwake })
+                    }
+                    className={`h-10 sm:h-8 min-w-[60px] sm:min-w-[58px] px-2.5 border text-[11px] font-mono-tabular font-semibold transition-colors cursor-pointer shrink-0 ${
+                      settings.keepScreenAwake
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)]'
+                        : 'bg-[var(--bg-canvas)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    {settings.keepScreenAwake ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
+                {/* Daily Quiz Goal */}
+                <div className="px-3 py-2.5 sm:py-2 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[var(--text-primary)]">
+                      Daily Quiz Goal
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                      Target answered questions per day for your streak.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {[10, 20, 30, 50, 100].map((g) => {
+                      const active = (settings.dailyQuizGoal ?? 30) === g;
+                      return (
+                        <button
+                          key={g}
+                          type="button"
+                          onClick={() => onUpdateSettings({ dailyQuizGoal: g })}
+                          className={`h-8 px-2 border text-[11px] font-mono-tabular font-semibold cursor-pointer ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {g}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </section>
 
@@ -358,6 +470,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           className="w-full h-6 sm:h-4 accent-[var(--accent)] cursor-pointer"
                         />
                       </label>
+                      <div className="sm:col-span-2 pt-2 border-t border-[var(--border-subtle)]/60 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-[var(--text-primary)]">
+                            Auto-Trim Side Margins
+                          </p>
+                          <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
+                            Removes blank left/right PDF margins so question text fills the screen larger.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={settings.cropSideMargins !== false}
+                          onClick={() =>
+                            onUpdateSettings({
+                              cropSideMargins: settings.cropSideMargins === false,
+                            })
+                          }
+                          className={`h-9 sm:h-7 min-w-[54px] px-2 border text-[11px] font-mono-tabular font-semibold transition-colors cursor-pointer shrink-0 ${
+                            settings.cropSideMargins !== false
+                              ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)]'
+                              : 'bg-[var(--bg-canvas)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                          }`}
+                        >
+                          {settings.cropSideMargins !== false ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

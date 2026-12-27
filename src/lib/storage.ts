@@ -2,11 +2,15 @@ import {
   AnnotationStroke,
   AppSettings,
   BackupPayload,
+  DailyStudyStats,
   DocumentRecord,
   FileBlobRecord,
   PageAnnotationsRecord,
   ParsedDocumentMap,
+  QuestionMasteryRecord,
+  SavedQuizSession,
 } from '../types';
+import { computeNextReviewAt, getLocalDateKey } from './quizEngine';
 
 const DB_NAME = 'KeySplitOfflineDB';
 const DB_VERSION = 1;
@@ -19,6 +23,8 @@ const SETTINGS_KEY = 'keysplit_settings';
 const THEME_KEY = 'keysplit_theme';
 const ONBOARDING_KEY = 'keysplit_onboarding_seen';
 const CROP_DEFAULT_MIGRATION_KEY = 'keysplit_crop_default_v1';
+const SAVED_QUIZ_KEY = 'keysplit_saved_quiz_v1';
+const DAILY_STUDY_KEY = 'keysplit_daily_study_v1';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
@@ -34,6 +40,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showAnnotationTools: false,
   sideDockEdge: 'right',
   sideDockYRatio: 0.54,
+  cropSideMargins: true,
+  readMode: 'pdf',
+  readerFontSize: 16,
+  dimMediaInDarkMode: false,
+  hapticsEnabled: true,
+  dailyQuizGoal: 30,
+  keepScreenAwake: false,
 };
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -175,6 +188,8 @@ export async function saveImportedPdf(
         parsedMap,
         manualAnswerPages: {},
         bookmarkedQuestions: [],
+        quizProgress: {},
+        questionNotes: {},
         watermarksRemoved,
       };
 
@@ -194,6 +209,94 @@ export async function updateDocumentMeta(
   const existing = await getDocument(hash);
   if (!existing) return null;
   const updated: DocumentRecord = { ...existing, ...patch, hash };
+  const tx = db.transaction(STORE_DOCUMENTS, 'readwrite');
+  tx.objectStore(STORE_DOCUMENTS).put(updated);
+  await txDone(tx);
+  return updated;
+}
+
+export async function recordQuestionAttempt(
+  hash: string,
+  questionKey: string,
+  isCorrect: boolean,
+  choice?: string
+): Promise<DocumentRecord | null> {
+  const db = await openDB();
+  const existing = await getDocument(hash);
+  if (!existing) return null;
+  const prevMap = existing.quizProgress ?? {};
+  const prev = prevMap[questionKey];
+  const now = Date.now();
+  const nextStreak = isCorrect ? (prev?.streak ?? 0) + 1 : 0;
+  const nextRecord: QuestionMasteryRecord = {
+    attempts: (prev?.attempts ?? 0) + 1,
+    correct: (prev?.correct ?? 0) + (isCorrect ? 1 : 0),
+    streak: nextStreak,
+    lastResult: isCorrect ? 'correct' : 'wrong',
+    lastChoice: choice,
+    lastAnsweredAt: now,
+    nextReviewAt: computeNextReviewAt(isCorrect, nextStreak, now),
+  };
+  const updated: DocumentRecord = {
+    ...existing,
+    hash,
+    quizProgress: {
+      ...prevMap,
+      [questionKey]: nextRecord,
+    },
+  };
+  const tx = db.transaction(STORE_DOCUMENTS, 'readwrite');
+  tx.objectStore(STORE_DOCUMENTS).put(updated);
+  await txDone(tx);
+  recordDailyStudyAttempt(now);
+  return updated;
+}
+
+export async function resetDocumentQuizProgress(
+  hash: string,
+  sectionId?: string
+): Promise<DocumentRecord | null> {
+  const db = await openDB();
+  const existing = await getDocument(hash);
+  if (!existing) return null;
+  let nextProgress: Record<string, QuestionMasteryRecord> = {};
+  if (sectionId && existing.quizProgress) {
+    const prefix = `${sectionId}:`;
+    for (const [k, v] of Object.entries(existing.quizProgress)) {
+      if (!k.startsWith(prefix)) nextProgress[k] = v;
+    }
+  }
+  const updated: DocumentRecord = {
+    ...existing,
+    hash,
+    quizProgress: nextProgress,
+  };
+  const tx = db.transaction(STORE_DOCUMENTS, 'readwrite');
+  tx.objectStore(STORE_DOCUMENTS).put(updated);
+  await txDone(tx);
+  return updated;
+}
+
+export async function saveQuestionNote(
+  hash: string,
+  questionKey: string,
+  noteText: string
+): Promise<DocumentRecord | null> {
+  const db = await openDB();
+  const existing = await getDocument(hash);
+  if (!existing) return null;
+  const trimmed = noteText.trim();
+  const nextNotes = { ...(existing.questionNotes ?? {}) };
+  if (trimmed.length === 0) {
+    delete nextNotes[questionKey];
+  } else {
+    nextNotes[questionKey] = trimmed;
+  }
+  const updated: DocumentRecord = {
+    ...existing,
+    hash,
+    questionNotes: nextNotes,
+  };
   const tx = db.transaction(STORE_DOCUMENTS, 'readwrite');
   tx.objectStore(STORE_DOCUMENTS).put(updated);
   await txDone(tx);
@@ -326,6 +429,8 @@ export async function exportBackupJson(settings: AppSettings): Promise<BackupPay
       parsedMap: d.parsedMap,
       manualAnswerPages: d.manualAnswerPages || {},
       bookmarkedQuestions: d.bookmarkedQuestions || [],
+      quizProgress: d.quizProgress || {},
+      questionNotes: d.questionNotes || {},
       calibration: d.calibration,
     })),
     annotations: anns.map((a) => ({
@@ -372,6 +477,8 @@ export async function importBackupJson(
         answerCount: item.parsedMap?.totalAnswers ?? existing.answerCount,
         manualAnswerPages: item.manualAnswerPages ?? existing.manualAnswerPages,
         bookmarkedQuestions: item.bookmarkedQuestions ?? existing.bookmarkedQuestions ?? [],
+        quizProgress: item.quizProgress ?? existing.quizProgress ?? {},
+        questionNotes: item.questionNotes ?? existing.questionNotes ?? {},
         calibration: item.calibration ?? existing.calibration,
       };
       docStore.put(merged);
@@ -474,4 +581,81 @@ export function formatTimestamp(ts: number | null): string {
 
   const dateStr = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
   return `${dateStr}, ${timeStr}`;
+}
+
+export function loadSavedQuizSession(): SavedQuizSession | null {
+  try {
+    const raw = localStorage.getItem(SAVED_QUIZ_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedQuizSession;
+    if (!parsed || !Array.isArray(parsed.itemRefs) || parsed.itemRefs.length === 0) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveQuizSession(session: SavedQuizSession): void {
+  try {
+    localStorage.setItem(SAVED_QUIZ_KEY, JSON.stringify(session));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function clearSavedQuizSession(): void {
+  try {
+    localStorage.removeItem(SAVED_QUIZ_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadDailyStudyStats(): DailyStudyStats {
+  try {
+    const raw = localStorage.getItem(DAILY_STUDY_KEY);
+    if (!raw) return { countsByDate: {} };
+    const parsed = JSON.parse(raw) as Partial<DailyStudyStats>;
+    if (!parsed || typeof parsed.countsByDate !== 'object' || !parsed.countsByDate) {
+      return { countsByDate: {} };
+    }
+    return { countsByDate: parsed.countsByDate };
+  } catch {
+    return { countsByDate: {} };
+  }
+}
+
+export function recordDailyStudyAttempt(now = Date.now()): DailyStudyStats {
+  const stats = loadDailyStudyStats();
+  const key = getLocalDateKey(now);
+  stats.countsByDate[key] = (stats.countsByDate[key] ?? 0) + 1;
+  // Prune entries older than 120 days to keep localStorage tiny
+  const keys = Object.keys(stats.countsByDate).sort();
+  if (keys.length > 120) {
+    for (const oldKey of keys.slice(0, keys.length - 120)) {
+      delete stats.countsByDate[oldKey];
+    }
+  }
+  try {
+    localStorage.setItem(DAILY_STUDY_KEY, JSON.stringify(stats));
+  } catch {
+    // Ignore
+  }
+  return stats;
+}
+
+export function triggerHapticFeedback(
+  kind: 'correct' | 'wrong' | 'tap',
+  enabled = true
+): void {
+  if (!enabled) return;
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      if (kind === 'correct') navigator.vibrate(14);
+      else if (kind === 'wrong') navigator.vibrate([22, 35, 22]);
+      else navigator.vibrate(8);
+    }
+  } catch {
+    // Ignore unsupported platforms
+  }
 }

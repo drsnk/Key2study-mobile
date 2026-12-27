@@ -36,6 +36,7 @@ export interface PdfPageProxy {
     transform?: number[];
   }) => PdfRenderTask;
   getTextContent: () => Promise<PdfTextContent>;
+  getOperatorList?: () => Promise<{ fnArray: number[]; argsArray: unknown[] }>;
   cleanup: () => void;
 }
 
@@ -55,6 +56,7 @@ export interface PdfDocumentProxy {
 }
 
 export interface PdfJsLib {
+  OPS?: Record<string, number>;
   GlobalWorkerOptions: {
     workerSrc: string;
   };

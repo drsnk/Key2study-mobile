@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Bookmark, Eraser, FileUp, Plus, Search, Trash2, X } from 'lucide-react';
 import { DocumentRecord, ImportProgress } from '../types';
 import { formatBytes, formatTimestamp } from '../lib/storage';
+import { computeDocumentMastery } from '../lib/quizEngine';
 
 interface LibraryViewProps {
   documents: DocumentRecord[];
@@ -102,7 +103,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
       {/* Import progress banner */}
       {importProgress?.active && (
-        <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 pt-[calc(3.75rem+env(safe-area-inset-top,0px))] pb-2.5">
+        <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-2.5">
           <div className="max-w-6xl mx-auto">
             <div className="flex items-center justify-between gap-4 text-xs mb-1.5">
               <span className="font-medium text-[var(--text-primary)] truncate">
@@ -130,7 +131,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {errorMessage && (
         <div
           className={`border-b border-[var(--danger)] bg-[var(--danger-soft)] px-5 pb-2.5 ${
-            importProgress?.active ? 'pt-2.5' : 'pt-[calc(3.75rem+env(safe-area-inset-top,0px))]'
+            importProgress?.active ? 'pt-2.5' : 'pt-[calc(0.75rem+env(safe-area-inset-top,0px))]'
           }`}
         >
           <div className="max-w-6xl mx-auto flex items-center justify-between gap-4">
@@ -148,10 +149,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       )}
 
       <div
-        className={`max-w-6xl mx-auto px-3.5 sm:px-5 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] ${
+        className={`max-w-6xl mx-auto px-3.5 sm:px-5 pb-[calc(9.5rem+env(safe-area-inset-bottom,0px))] ${
           importProgress?.active || errorMessage
             ? 'pt-4'
-            : 'pt-[calc(4rem+env(safe-area-inset-top,0px))]'
+            : 'pt-[calc(0.875rem+env(safe-area-inset-top,0px))]'
         }`}
       >
         {/* Streamlined Utility Bar (shown when documents exist; no redundant Library heading) */}
@@ -263,6 +264,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 doc.pageCount > 0
                   ? Math.min(100, Math.round((doc.lastScrollPage / doc.pageCount) * 100))
                   : 0;
+              const mastery = computeDocumentMastery(doc);
 
               return (
                 <article
@@ -315,6 +317,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                             >
                               · <Bookmark className="w-3 h-3 fill-current" />
                               {doc.bookmarkedQuestions!.length}
+                            </span>
+                          )}
+                          {mastery.attempted > 0 && (
+                            <span
+                              className="text-[var(--success)] font-semibold whitespace-nowrap"
+                              title={`${mastery.mastered}/${mastery.total} mastered (${mastery.accuracyPct}% accuracy)`}
+                            >
+                              · {mastery.masteryPct}%
                             </span>
                           )}
                         </span>
@@ -377,7 +387,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         disabled={Boolean(importProgress?.active)}
         aria-label="Import PDF files"
         title="Import PDF files"
-        className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom,0px))] right-5 sm:bottom-6 sm:right-6 z-30 w-14 h-14 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] border border-[var(--border-strong)] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
+        className="fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] right-4 sm:bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] sm:right-6 z-30 w-14 h-14 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] border border-[var(--border-strong)] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
       >
         <Plus className="w-7 h-7" strokeWidth={2} />
       </button>

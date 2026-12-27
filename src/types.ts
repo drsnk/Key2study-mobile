@@ -137,6 +137,64 @@ export interface SectionCalibrationProfile {
   explanationSample?: SelectedPdfRegion;
 }
 
+export type MasteryStatus = 'unseen' | 'weak' | 'learning' | 'mastered';
+
+export interface QuestionMasteryRecord {
+  attempts: number;
+  correct: number;
+  streak: number; // Consecutive correct answers (>= 2 => mastered)
+  lastResult: 'correct' | 'wrong';
+  lastChoice?: string;
+  lastAnsweredAt: number;
+  nextReviewAt?: number; // Spaced review timestamp (epoch ms)
+}
+
+export type QuizFilter =
+  | 'all'
+  | 'due'
+  | 'unseen'
+  | 'weak'
+  | 'learning'
+  | 'unmastered'
+  | 'bookmarked'
+  | 'noted';
+export type QuizOrder = 'random' | 'weak-first' | 'sequential';
+export type ScoringPreset = 'none' | 'neet' | 'inicet';
+
+export interface QuizConfig {
+  selectedDocHashes: string[];
+  selectedSectionKeys: string[]; // `${docHash}::${sectionId}`
+  filter: QuizFilter;
+  order: QuizOrder;
+  limit: number | 'all';
+  instantFeedback: boolean;
+}
+
+export interface SavedQuizSessionItemRef {
+  docHash: string;
+  sectionId: string;
+  numericNo: number;
+  page: number;
+  qNo: string;
+}
+
+export interface SavedQuizSession {
+  savedAt: number;
+  itemRefs: SavedQuizSessionItemRef[];
+  instantFeedback: boolean;
+  currentIndex: number;
+  selectedChoices: Record<string, string>;
+  gradedIds: string[];
+  eliminatedByItem: Record<string, string[]>;
+  examTotalSec: number; // 0 = untimed
+  examTimeLeftSec: number;
+  scoringPreset?: ScoringPreset;
+}
+
+export interface DailyStudyStats {
+  countsByDate: Record<string, number>; // 'YYYY-MM-DD' -> answered count
+}
+
 export interface DocumentRecord {
   hash: string;
   title: string;
@@ -153,6 +211,8 @@ export interface DocumentRecord {
   parsedMap: ParsedDocumentMap | null;
   manualAnswerPages: Record<string, number[]>; // sectionId -> pinned PDF page numbers
   bookmarkedQuestions?: string[]; // `${sectionId}:${numericNo}` keys
+  quizProgress?: Record<string, QuestionMasteryRecord>; // `${sectionId}:${numericNo}` -> mastery record
+  questionNotes?: Record<string, string>; // `${sectionId}:${numericNo}` -> user mnemonic/note
   calibration?: SectionCalibrationProfile;
   watermarksRemoved?: boolean;
 }
@@ -179,6 +239,13 @@ export interface AppSettings {
   showAnnotationTools: boolean;
   sideDockEdge: 'left' | 'right';
   sideDockYRatio: number; // 0..1 vertical ratio along viewport edge
+  cropSideMargins?: boolean; // Auto-trim blank left/right PDF margins to enlarge text
+  readMode?: 'pdf' | 'reader'; // Switch between original PDF pages and Reflow Reader Mode
+  readerFontSize?: number; // Font size (px) for Reflow Reader Mode (13..22)
+  dimMediaInDarkMode?: boolean; // Soft invert/dim white diagram crops in dark/AMOLED/warm themes
+  hapticsEnabled?: boolean; // Subtle vibration feedback when grading answers on Android
+  dailyQuizGoal?: number; // Daily answered questions target
+  keepScreenAwake?: boolean; // Keep screen awake via Wake Lock API while studying/quizzing
 }
 
 export interface BackupPayload {
@@ -195,6 +262,8 @@ export interface BackupPayload {
     parsedMap: ParsedDocumentMap | null;
     manualAnswerPages: Record<string, number[]>;
     bookmarkedQuestions?: string[];
+    quizProgress?: Record<string, QuestionMasteryRecord>;
+    questionNotes?: Record<string, string>;
     calibration?: SectionCalibrationProfile;
   }>;
   annotations: Array<{

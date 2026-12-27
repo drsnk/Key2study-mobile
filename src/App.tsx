@@ -1,13 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { ActiveTab, TopTabBar } from './components/TopTabBar';
 import { LibraryView } from './components/LibraryView';
-import { ReaderView } from './components/ReaderView';
-import { SettingsView } from './components/SettingsView';
+import type { ReaderJumpTarget } from './components/ReaderView';
 import { OnboardingModal } from './components/OnboardingModal';
 import { openPdfDocumentFromBuffer } from './lib/pdfjs';
-import { parsePdfQuestionBank } from './lib/pdfParser';
-import { generateSampleQuestionBankPdf } from './lib/samplePdf';
-import { stripPdfWatermarks } from './lib/watermarkRemover';
 import {
   computeSha256,
   deleteDocument,
@@ -15,6 +11,7 @@ import {
   hasSeenOnboarding,
   loadSettings,
   markOnboardingSeen,
+  recordQuestionAttempt,
   saveImportedPdf,
   saveSettings,
   updateDocumentMeta,
@@ -26,6 +23,22 @@ import {
 } from './lib/androidBridge';
 import { AppSettings, DocumentRecord, ImportProgress } from './types';
 
+const ReaderView = lazy(() =>
+  import('./components/ReaderView').then((m) => ({ default: m.ReaderView }))
+);
+const QuizView = lazy(() =>
+  import('./components/QuizView').then((m) => ({ default: m.QuizView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+
+const LazyFallback = () => (
+  <div className="flex-1 flex items-center justify-center bg-[var(--bg-canvas)] text-xs font-mono-tabular text-[var(--text-muted)]">
+    Loading...
+  </div>
+);
+
 export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
@@ -35,6 +48,10 @@ export default function App() {
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !hasSeenOnboarding());
+  const [pendingJumpTarget, setPendingJumpTarget] = useState<{
+    hash: string;
+    target: ReaderJumpTarget;
+  } | null>(null);
 
   // Apply Light / Dark / Pure AMOLED Black / Warm Night theme and optional document theming to <html>
   useEffect(() => {
@@ -66,6 +83,39 @@ export default function App() {
     syncAndroidSystemBars(settings.theme, themeColorMap[settings.theme], canvasColorMap[settings.theme]);
     saveSettings(settings);
   }, [settings]);
+
+  // Optional Screen Wake Lock (prevents Android/iOS from sleeping mid-question; needs zero extra permissions)
+  useEffect(() => {
+    if (!settings.keepScreenAwake) return;
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
+    let active = true;
+    let sentinel: WakeLockSentinel | null = null;
+
+    const acquire = async () => {
+      if (!active || document.visibilityState !== 'visible') return;
+      try {
+        sentinel = await navigator.wakeLock.request('screen');
+      } catch {
+        // Ignore battery-saver or unsupported WebView rejections
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void acquire();
+      }
+    };
+
+    void acquire();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (sentinel) {
+        sentinel.release().catch(() => {});
+      }
+    };
+  }, [settings.keepScreenAwake]);
 
   // Global Esc shortcut to dismiss onboarding modal
   useEffect(() => {
@@ -168,6 +218,7 @@ export default function App() {
           currentFileIndex: fileIndex,
           totalFiles,
         });
+        const { stripPdfWatermarks } = await import('./lib/watermarkRemover');
         const cleanResult = await stripPdfWatermarks(buffer);
         workingBuffer = cleanResult.cleanedBuffer;
       }
@@ -184,6 +235,7 @@ export default function App() {
       const pdfDoc = await openPdfDocumentFromBuffer(workingBuffer);
       let parsedMap;
       try {
+        const { parsePdfQuestionBank } = await import('./lib/pdfParser');
         parsedMap = await parsePdfQuestionBank(pdfDoc, (parsePct) => {
           setImportProgress({
             active: true,
@@ -263,6 +315,7 @@ export default function App() {
   const handleLoadSamplePdf = useCallback(async () => {
     setErrorMessage(null);
     try {
+      const { generateSampleQuestionBankPdf } = await import('./lib/samplePdf');
       const { fileName, buffer } = generateSampleQuestionBankPdf();
       const saved = await ingestPdfBuffer(buffer, fileName, 1, 1);
       await refreshDocuments();
@@ -318,7 +371,7 @@ export default function App() {
         setActiveTab(previousTab);
         return true;
       }
-      if (activeTab.kind === 'document') {
+      if (activeTab.kind === 'document' || activeTab.kind === 'quiz') {
         setActiveTab({ kind: 'library' });
         return true;
       }
@@ -332,6 +385,38 @@ export default function App() {
   const handleUpdateDocumentRecord = useCallback((updated: DocumentRecord) => {
     setDocuments((prev) => prev.map((d) => (d.hash === updated.hash ? updated : d)));
   }, []);
+
+  const handleRecordQuizAttempt = useCallback(
+    async (docHash: string, questionKey: string, isCorrect: boolean, choice?: string) => {
+      const updated = await recordQuestionAttempt(docHash, questionKey, isCorrect, choice);
+      if (updated) {
+        setDocuments((prev) => prev.map((d) => (d.hash === updated.hash ? updated : d)));
+      }
+    },
+    []
+  );
+
+  const handleOpenQuestionInPdf = useCallback(
+    async (docHash: string, page: number, sectionId: string, qNo: string) => {
+      const safePage = Math.max(1, page);
+      const updated = await updateDocumentMeta(docHash, {
+        lastScrollPage: safePage,
+        lastScrollY: 0,
+        lastOpenedAt: Date.now(),
+      });
+      if (updated) {
+        setDocuments((prev) => prev.map((d) => (d.hash === updated.hash ? updated : d)));
+      }
+      setPendingJumpTarget({
+        hash: docHash,
+        target: { page: safePage, sectionId, qNo, nonce: Date.now() },
+      });
+      setSettings((prev) => (prev.readMode === 'pdf' ? prev : { ...prev, readMode: 'pdf' }));
+      setOpenTabHashes((prev) => (prev.includes(docHash) ? prev : [...prev, docHash]));
+      setActiveTab({ kind: 'document', hash: docHash });
+    },
+    []
+  );
 
   const handleToggleSettings = useCallback(() => {
     if (activeTab.kind === 'settings') {
@@ -370,10 +455,15 @@ export default function App() {
 
       if (e.metaKey || e.ctrlKey) return;
 
-      // Open Library: L (without Alt)
+      // Open Library: L, Quiz: Q (without Alt)
       if (!e.altKey && (e.key === 'l' || e.key === 'L')) {
         e.preventDefault();
         setActiveTab({ kind: 'library' });
+        return;
+      }
+      if (!e.altKey && (e.key === 'q' || e.key === 'Q')) {
+        e.preventDefault();
+        setActiveTab({ kind: 'quiz' });
         return;
       }
 
@@ -388,6 +478,7 @@ export default function App() {
       e.preventDefault();
       const tabSequence: ActiveTab[] = [
         { kind: 'library' },
+        { kind: 'quiz' },
         ...openTabs.map((doc): ActiveTab => ({ kind: 'document', hash: doc.hash })),
       ];
 
@@ -399,6 +490,8 @@ export default function App() {
       const currentIdx = tabSequence.findIndex((t) =>
         t.kind === 'library'
           ? activeTab.kind === 'library'
+          : t.kind === 'quiz'
+          ? activeTab.kind === 'quiz'
           : t.kind === 'document' && activeTab.kind === 'document' && activeTab.hash === t.hash
       );
 
@@ -424,11 +517,18 @@ export default function App() {
 
   return (
     <div className="app-shell-viewport flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Persistent Top Tab Bar Across All Views */}
+      {/* Subtle safe-area shield so scrolled content stays clear of Android/iOS status bar icons */}
+      <div
+        className="fixed top-0 left-0 right-0 h-[env(safe-area-inset-top,0px)] bg-[var(--bg-canvas)]/95 backdrop-blur-sm z-40 pointer-events-none"
+        aria-hidden="true"
+      />
+
+      {/* Persistent Bottom Tab Bar Across All Views */}
       <TopTabBar
         activeTab={activeTab}
         openTabs={openTabs}
         onSelectLibrary={() => setActiveTab({ kind: 'library' })}
+        onSelectQuiz={() => setActiveTab({ kind: 'quiz' })}
         onSelectDocument={(hash) => handleOpenDocument(hash)}
         onCloseDocument={handleCloseDocument}
         onToggleSettings={handleToggleSettings}
@@ -454,25 +554,46 @@ export default function App() {
         />
       )}
 
+      {activeTab.kind === 'quiz' && (
+        <Suspense fallback={<LazyFallback />}>
+          <QuizView
+            documents={documents}
+            settings={settings}
+            onUpdateSettings={handleUpdateSettings}
+            onRecordAttempt={handleRecordQuizAttempt}
+            onUpdateDocument={handleUpdateDocumentRecord}
+            onOpenQuestionInPdf={handleOpenQuestionInPdf}
+          />
+        </Suspense>
+      )}
+
       {activeTab.kind === 'document' && activeDocRecord && (
-        <ReaderView
-          key={activeDocRecord.hash}
-          docRecord={activeDocRecord}
-          settings={settings}
-          isActiveTab={!showOnboarding}
-          onUpdateDocument={handleUpdateDocumentRecord}
-          onUpdateSettings={handleUpdateSettings}
-        />
+        <Suspense fallback={<LazyFallback />}>
+          <ReaderView
+            key={activeDocRecord.hash}
+            docRecord={activeDocRecord}
+            settings={settings}
+            isActiveTab={!showOnboarding}
+            pendingJumpTarget={
+              pendingJumpTarget?.hash === activeDocRecord.hash ? pendingJumpTarget.target : null
+            }
+            onJumpTargetConsumed={() => setPendingJumpTarget(null)}
+            onUpdateDocument={handleUpdateDocumentRecord}
+            onUpdateSettings={handleUpdateSettings}
+          />
+        </Suspense>
       )}
 
       {activeTab.kind === 'settings' && (
-        <SettingsView
-          settings={settings}
-          onUpdateSettings={handleUpdateSettings}
-          onShowOnboarding={() => setShowOnboarding(true)}
-          onDataChanged={refreshDocuments}
-          onAllDataCleared={handleAllDataCleared}
-        />
+        <Suspense fallback={<LazyFallback />}>
+          <SettingsView
+            settings={settings}
+            onUpdateSettings={handleUpdateSettings}
+            onShowOnboarding={() => setShowOnboarding(true)}
+            onDataChanged={refreshDocuments}
+            onAllDataCleared={handleAllDataCleared}
+          />
+        </Suspense>
       )}
 
       {/* First-Run Interactive Onboarding Modal (Artboard 4) */}
