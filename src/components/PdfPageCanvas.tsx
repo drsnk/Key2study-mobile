@@ -276,9 +276,13 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
             : 1;
           const targetRenderScale = scale / localVisibleXFrac;
 
-          // Cap DPR at 2 to stay safely within mobile canvas RAM limits
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          // Cap DPR at 2 and total canvas area at 4 MP so iPadOS Safari never blanks pages under RAM pressure
+          const rawDpr = Math.min(window.devicePixelRatio || 1, 2);
           const viewport = page.getViewport({ scale: targetRenderScale });
+          const maxAreaPx = 4_000_000;
+          const rawArea = Math.max(1, viewport.width * viewport.height * rawDpr * rawDpr);
+          const areaScale = rawArea > maxAreaPx ? Math.sqrt(maxAreaPx / rawArea) : 1;
+          const dpr = Math.max(0.75, rawDpr * areaScale);
           const targetW = Math.max(1, Math.floor(viewport.width * dpr));
           const targetH = Math.max(1, Math.floor(viewport.height * dpr));
 
